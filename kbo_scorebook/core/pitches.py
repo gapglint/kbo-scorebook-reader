@@ -8,6 +8,7 @@ import numpy as np
 
 HEIGHT, WIDTH = 192, 160
 STRIDE = 4      # 출력 지도 한 칸이 입력 몇 픽셀인지
+CHANGE_ROWS = HEIGHT // 8  # 타석 도중 교체선의 높이를 나누는 칸 수
 MARGIN = 0.06   # 칸 위아래로 더 담는 비율
 
 # 기호: 이름, 뜻

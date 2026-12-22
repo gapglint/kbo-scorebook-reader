@@ -8,7 +8,9 @@ import onnxruntime
 from ..core import pitches as P
 
 BASE_MODEL = Path(__file__).parents[1] / "models" / "pitches.onnx"
+CHANGE_MODEL = BASE_MODEL.with_name("change.onnx")
 LOW = 0.18    # 이보다 흐린 봉우리는 보지 않는다
+DOUBT = (.2, .8)  # 흑백 교체선의 확률이 이 사이면 확인하도록 표시한다
 MARGIN = 1.0  # 두 번째로 그럴듯한 판독보다 이만큼(로그 확률) 앞서지 않으면 확인하도록 표시한다
 SHIFTS = ((0, 0), (0, -4), (0, 4), (-4, 0), (4, 0))
 EVENTS = ("P1", "P2", "P3", "C")  # 투구가 아닌 표시
@@ -29,6 +31,33 @@ class PitchModel:
         return out / len(SHIFTS)
 
 
+class ChangeModel:
+    """투수 교체선을 모양으로 찾는다. 흑백 기록지처럼 색으로 가릴 수 없거나 타석 도중에 바뀐 경우에 쓴다."""
+
+    def __init__(self, path=CHANGE_MODEL):
+        self.session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+
+    def probs(self, inputs):
+        """(칸마다 새 타자부터 바뀌었을 확률, [(타석 도중에 바뀌었을 확률, 가로지른 높이)])"""
+        x, top, rows = np.asarray(inputs).astype(np.float32) / 255, 0, 0
+        for dx in (-4, 0, 4):
+            z = self.session.run(None, {"strips": np.roll(x, dx, 3)})[0]
+            e = np.exp(z[:, 1:] - z[:, 1:].max(axis=1, keepdims=True))
+            top, rows = top + 1 / (1 + np.exp(-z[:, 0])) / 3, rows + e / e.sum(axis=1, keepdims=True) / 3
+        mid = []
+        for p in rows:
+            k = int(np.argmax(p[1:]))
+            a, b = max(0, k - 1), min(len(p) - 1, k + 2)
+            w = p[1:][a:b]
+            mid.append((float(1 - p[0]), float((w * (np.arange(a, b) * 8 + 4)).sum() / max(w.sum(), 1e-9))))
+        return top, mid
+
+
+def is_grey(inputs):
+    """붉은 글씨가 없는 기록지(흑백 복사본)인지"""
+    return np.mean([(x[1] > 70).mean() for x in inputs]) < 2e-4
+
+
 def red_change(x):
     """칸 위쪽과 왼쪽을 따라 붉은 물결선이 있으면 True(색이 있는 기록지에서만 쓸 수 있다)."""
     red, left = x[1] > 70, int(np.argmax(x[2][0] > 0))
@@ -38,9 +67,9 @@ def red_change(x):
     return top > .3 and side > .4
 
 
-def add_change(m, x):
-    """투수 교체를 놓치지 않게, 붉은 선이 분명하면 칸 맨 위에 교체 표시를 더한다."""
-    if red_change(x):
+def add_change(m, found):
+    """투수 교체를 놓치지 않게, 교체선이 분명하면 칸 맨 위에 교체 표시를 더한다."""
+    if found:
         c, top = P.NAMES.index("C"), max(2, P.HEIGHT // P.STRIDE // 12)
         if m[c, :top + 3].max() < .9:
             m = m.copy()
@@ -48,6 +77,18 @@ def add_change(m, x):
             m[:len(P.NAMES), 0, m.shape[2] // 2] = 0
             m[c, 0, m.shape[2] // 2] = .95
     return m
+
+
+def add_crossing(found, y):
+    """타석 도중 교체를 가로지른 높이에 맞는 투구 사이에 넣는다. 넘쳐 쓴 투구는 모두 그 뒤에 던진 것이다."""
+    c = P.NAMES.index("C")
+    kinds = np.zeros(len(P.NAMES))
+    kinds[c] = .95
+    kind = lambda o: P.NAMES[int(np.argmax(o[0]))]
+    # 가로지른 선 자체를 견제 표시로 읽은 것은 뺀다
+    found = [o for o in found if not (kind(o) == "C" and o[4] >= 3) and not (kind(o)[0] == "P" and abs(o[4] - y / P.STRIDE) <= 3)]
+    k = sum(o[2] <= .5 and o[4] < y / P.STRIDE for o in found)
+    return found[:k] + [(kinds, 0.0, 0.0, P.WIDTH // P.STRIDE // 2, int(y // P.STRIDE))] + found[k:]
 
 
 def peaks(m):
@@ -147,7 +188,20 @@ def read_pitches(grid, results=None, model=None):
     model, inputs = model or PitchModel(), P.strip_inputs(grid)
     keys = list(inputs)
     maps = model.maps(np.stack([inputs[k] for k in keys]))
-    return {k: decode(peaks(add_change(m, inputs[k])), (results or {}).get(k)) for k, m in zip(keys, maps)}
+    x = np.stack([inputs[k] for k in keys])
+    top, mid = ChangeModel().probs(x) if CHANGE_MODEL.exists() else (np.zeros(len(x)), [(0.0, 0.0)] * len(x))
+    if not is_grey(x):  # 붉은 펜이 있으면 위쪽·왼쪽 교체선은 색으로 찾는 쪽이 확실하다
+        top = [float(red_change(v)) for v in x]
+    out = {}
+    for k, m, p, (q, y) in zip(keys, maps, top, mid):
+        result = (results or {}).get(k)
+        d = decode(peaks(m), result)
+        if max(p, q) > DOUBT[0] and (d["count"] or result):  # 교체는 타석이 있는 칸에만 적는다
+            found = peaks(add_change(m, p > .5))
+            d = decode(add_crossing(found, y) if q > .5 else found, result)
+            d["unsure"] = d["unsure"] or any(DOUBT[0] < v < DOUBT[1] for v in (p, q))
+        out[k] = d
+    return out
 
 
 def in_order(grid, readings, pas, model=None):

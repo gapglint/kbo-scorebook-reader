@@ -61,8 +61,25 @@ class PitchTest(unittest.TestCase):
         self.assertFalse(R.red_change(x))  # 위쪽 선만으로는 정하지 않는다
         x[1, 12:120, 58:61] = 200
         self.assertTrue(R.red_change(x))
-        m = R.add_change(spots(({"H": .9}, 0, 0, 20, 7)), x)
+        m = R.add_change(spots(({"H": .9}, 0, 0, 20, 7)), True)
         self.assertEqual(R.text(R.decode(R.peaks(m), "out")), "C H")
+
+    def test_grey_sheet_is_told_from_a_colour_one(self):
+        x = np.zeros((3, P.HEIGHT, P.WIDTH), np.uint8)
+        x[0, 50:90, 60:63] = 255
+        self.assertTrue(R.is_grey([x, x]))
+        y = x.copy()
+        y[1, 12:120, 58:61] = 200
+        self.assertFalse(R.is_grey([x, y]))
+
+    def test_change_in_the_middle_of_a_plate_appearance(self):
+        found = R.peaks(spots(({"B": .9}, 0, 0, 20, 7), ({"S": .9}, 0, 0, 20, 15), ({"H": .9}, 0, 0, 20, 24)))
+        self.assertEqual(R.text(R.decode(R.add_crossing(found, 19 * P.STRIDE), "out")), "B S C H")
+        line = R.peaks(spots(({"B": .9}, 0, 0, 20, 7), ({"P1": .8}, 0, 0, 20, 19), ({"H": .9}, 0, 0, 20, 24)))
+        self.assertEqual(R.text(R.decode(R.add_crossing(line, 19 * P.STRIDE), "out")), "B C H")
+        rows = [{"pitches": R.decode(R.add_crossing(found, 19 * P.STRIDE), "out")["pitches"], "result": "out", "unsure": False,
+                 "inning": 1, "slot": 1}]
+        self.assertEqual([t["pitches"] for t in R.by_pitcher(rows)], [2, 1])
 
     def test_empty_strip(self):
         self.assertEqual(read()["pitches"], [])
