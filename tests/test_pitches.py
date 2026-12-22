@@ -1,0 +1,63 @@
+import unittest
+
+import numpy as np
+
+from kbo_scorebook.core import pitches as P
+from kbo_scorebook.predict import pitches as R
+
+
+def spots(*items):
+    """(종류 확률 dict, 가로선, 넘침, x, y) -> 지도"""
+    m = np.zeros((P.CHANNELS, P.HEIGHT // P.STRIDE, P.WIDTH // P.STRIDE), np.float32)
+    for kinds, tick, over, x, y in items:
+        for k, v in kinds.items():
+            m[P.NAMES.index(k), y, x] = v
+        m[P.TICK, y, x], m[P.OVER, y, x] = tick, over
+    return m
+
+
+def read(*items, result=None):
+    return R.decode(R.peaks(spots(*items)), result)
+
+
+class PitchTest(unittest.TestCase):
+    def test_overflow_is_read_from_the_bottom_up(self):
+        for x in (8, 32):  # 왼쪽, 오른쪽
+            c = read(*(({k: .9}, 0, 0, 20, 4 + 8 * i) for i, k in enumerate("BBBSS")),
+                     ({"F": .9}, 0, 1, x, 40), ({"H": .9}, 0, 1, x, 32), result="out")
+            self.assertEqual(R.text(c), "B B B S S F H")
+            self.assertEqual((c["count"], c["unsure"]), (7, False))
+
+    def test_running_line_belongs_to_its_pitch(self):
+        c = read(({"S": .9}, .95, 0, 20, 5), ({"H": .9}, .02, 0, 20, 14), result="hit")
+        self.assertEqual(R.text(c), "S- H")
+
+    def test_count_settles_a_doubtful_symbol(self):
+        three = [({"S": .9}, 0, 0, 20, 5), ({"W": .9}, 0, 0, 20, 13)]
+        doubt = {"S": .5, "F": .45}
+        self.assertEqual(R.text(read(*three, (doubt, 0, 0, 20, 21), ({"H": .9}, 0, 0, 20, 29), result="out")), "S W F H")
+        self.assertEqual(R.text(read(*three, (doubt, 0, 0, 20, 21), result="strikeout")), "S W S")
+
+    def test_clear_record_that_breaks_the_rules_is_kept_and_flagged(self):
+        c = read(*(({"B": .97}, 0, 0, 20, 5 + 8 * i) for i in range(3)), result="walk")
+        self.assertEqual((R.text(c), c["unsure"]), ("B B B", True))
+
+    def test_pickoff_and_intentional_walk_are_not_pitches(self):
+        c = read(({"B": .9}, 0, 0, 20, 5), ({"P1": .9}, 0, 0, 20, 12), ({"X": .9}, 0, 0, 20, 20), result="intentional_walk")
+        self.assertEqual((R.text(c), c["count"]), ("B P1 X", 1))
+
+    def test_change_in_the_middle_splits_the_count(self):
+        c = read(({"B": .9}, 0, 0, 20, 5), ({"B": .9}, 0, 0, 20, 13), ({"C": .9}, 0, 0, 20, 18), ({"H": .9}, 0, 0, 20, 23), result="hit")
+        self.assertEqual((R.text(c), c["unsure"]), ("B B C H", False))
+        first = read(({"C": .9}, 0, 0, 20, 2), ({"H": .9}, 0, 0, 20, 7), result="out")  # 선발 앞의 표시는 새 투수가 아니다
+        rows = [{"inning": 1, "slot": 1, "result": "out", **first}, {"inning": 1, "slot": 2, "result": "hit", **c}]
+        self.assertEqual([(t["pitches"], t["batters"]) for t in R.by_pitcher(rows)], [(3, 1), (1, 1)])
+
+    def test_empty_strip(self):
+        self.assertEqual(read()["pitches"], [])
+        self.assertFalse(read()["unsure"])
+        self.assertTrue(read(result="out")["unsure"])  # 타석인데 투구가 없으면 확인
+
+
+if __name__ == "__main__":
+    unittest.main()

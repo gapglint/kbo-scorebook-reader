@@ -6,12 +6,13 @@
 import argparse
 import json
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 import torch
 from torch.nn import functional as F
+from torch.optim.swa_utils import AveragedModel
 
 from ..core import cells, grid, labels
 from . import net as N
@@ -81,32 +82,54 @@ def accuracy(net, x, y):
     return {h: round(float(a / max(1, b)), 4) for h, a, b in zip(N.HEADS, hit, n)}
 
 
-def train(net, x, y, epochs, lr, batch=128, extra=None, extra_share=.3):
-    """extra: 실제 라벨. 한 묶음의 extra_share 만큼 섞어 합성 데이터에서 배운 것을 잊지 않게 한다."""
+def _erase(x, rng, p=.3):
+    """작은 조각을 지우거나 칠해, 글자 한 부분만 보고 판단하지 않게 한다."""
+    for i in np.nonzero(rng.random(len(x)) < p)[0]:
+        h, w = rng.integers(6, 22, 2)
+        a, b = rng.integers(0, cells.SIZE - 22, 2)
+        x[i, 0, a:a + h, b:b + w] = 0 if rng.random() < .8 else float(rng.uniform(.3, 1))
+
+
+def train(net, chunks, total, lr, batch=128, extra=None, extra_share=.3):
+    """chunks: 매번 새로 그린 (입력, 정답) 묶음. 끝까지 학습한 가중치 대신 최근 가중치의 평균(EMA)을 돌려준다.
+    extra: 실제 라벨. 한 묶음의 extra_share 만큼 섞어 합성 데이터에서 배운 것을 잊지 않게 한다."""
     net.to(memory_format=torch.channels_last)  # CPU에서 약 1.5배 빠르다
     opt = torch.optim.AdamW(net.parameters(), lr, weight_decay=.01)
-    steps = epochs * (len(x) // batch)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, lr, total_steps=steps, pct_start=.15)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, lr, total_steps=total, pct_start=.15)
+    ema = AveragedModel(net, multi_avg_fn=N.average, use_buffers=True)
     rng, t0 = np.random.default_rng(0), time.time()
-    for e in range(epochs):
+    for e, (x, y) in enumerate(chunks, 1):
         net.train()
-        order, total = rng.permutation(len(x)), 0.0
+        losses = []
         for i in range(len(x) // batch):
-            k = np.sort(order[i * batch:(i + 1) * batch])
-            bx, by = x[k], y[k]
+            bx, by = x[i * batch:(i + 1) * batch], y[i * batch:(i + 1) * batch]
             if extra is not None:
                 j = rng.integers(len(extra[0]), size=int(batch * extra_share))
                 bx, by = np.concatenate([bx[len(j):], extra[0][j]]), np.concatenate([by[len(j):], extra[1][j]])
             bx = torch.from_numpy(bx).float() / 255
             dx, dy = rng.integers(-5, 6, 2)
             bx = torch.roll(bx, (int(dx), int(dy)), (2, 3)) * float(rng.uniform(.8, 1.1))
+            _erase(bx, rng)
             loss = loss_fn(net(bx.clamp(0, 1).to(memory_format=torch.channels_last)), torch.from_numpy(by))
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
             sched.step()
-            total += loss.item()
-        print(f"{e + 1}/{epochs} loss {total / (len(x) // batch):.3f} {time.time() - t0:.0f}s", flush=True)
+            ema.update_parameters(net)
+            losses.append(loss.item())
+        print(f"{e}: loss {np.mean(losses):.3f} {time.time() - t0:.0f}s", flush=True)
+    return ema.module
+
+
+def fresh(n, epochs, seed, workers):
+    """앞 묶음으로 학습하는 동안 다음 묶음을 그려 둔다."""
+    with ThreadPoolExecutor(1) as ex:
+        nxt = ex.submit(synthetic, n, seed * 1000, workers)
+        for e in range(1, epochs + 1):
+            now = nxt.result()
+            if e < epochs:
+                nxt = ex.submit(synthetic, n, seed * 1000 + e, workers)
+            yield now
 
 
 def main():
@@ -115,8 +138,8 @@ def main():
     ap.add_argument("--base", help="추가 학습의 출발 모델(확장자 없는 경로)")
     ap.add_argument("--labels")
     ap.add_argument("--images")
-    ap.add_argument("--synthetic", type=int, default=60000)
-    ap.add_argument("--epochs", type=int, default=6)
+    ap.add_argument("--synthetic", type=int, default=30000, help="한 회에 새로 그리는 합성 칸 수")
+    ap.add_argument("--epochs", type=int, default=12)
     ap.add_argument("--lr", type=float)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--workers", type=int, default=4)
@@ -127,21 +150,21 @@ def main():
     net = N.CellNet()
     if a.base:
         N.load_weights(net, a.base + ".npz")
-    x, y = synthetic(a.synthetic, a.seed, a.workers)
-    vx, vy = synthetic(4000, a.seed + 10_000, a.workers)
+    vx, vy = synthetic(4000, a.seed * 1000 + 999, a.workers)
     extra, real = None, {}
     if a.labels:
         real = labelled(a.labels, a.images)
         if not real:
             raise SystemExit("검수된 라벨이 없습니다")
         extra = tuple(np.concatenate(v) for v in zip(*real.values()))
-    train(net, x, y, a.epochs, a.lr or (3e-4 if a.base else 3e-3), extra=extra)
+    net = train(net, fresh(a.synthetic, a.epochs, a.seed, a.workers), a.epochs * (a.synthetic // 128),
+                a.lr or (3e-4 if a.base else 3e-3), extra=extra)
     acc = accuracy(net, vx, vy)
     print("합성 검증:", acc)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     N.save_weights(net, a.out + ".npz")
     N.export_onnx(net, a.out + ".onnx")
-    info = {"base": Path(a.base).name if a.base else None, "synthetic": a.synthetic, "epochs": a.epochs, "seed": a.seed,
+    info = {"base": Path(a.base).name if a.base else None, "synthetic": a.synthetic * a.epochs, "epochs": a.epochs, "seed": a.seed,
             "real_sheets": len(real), "real_cells": 0 if extra is None else len(extra[0]), "synthetic_accuracy": acc}
     Path(a.out + ".json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
 

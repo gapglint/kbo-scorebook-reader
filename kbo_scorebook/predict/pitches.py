@@ -1,0 +1,158 @@
+"""투구 기호 지도 -> 투구 순서. 볼카운트 규칙으로 헷갈리는 기호를 고르고, 맞지 않는 칸은 확인하도록 표시한다."""
+from pathlib import Path
+
+import cv2
+import numpy as np
+import onnxruntime
+
+from ..core import pitches as P
+
+BASE_MODEL = Path(__file__).parents[1] / "models" / "pitches.onnx"
+LOW = 0.06    # 이보다 흐린 봉우리는 보지 않는다
+SURE = 0.7
+SHIFTS = ((0, 0), (0, -4), (0, 4), (-4, 0), (4, 0))
+EVENTS = ("P1", "P2", "P3", "C")  # 투구가 아닌 표시
+STRIKES, BALLS = ("S", "W", "BW"), ("B", "V")
+# 규칙에 어긋난 기록도 실제로 있으므로(볼넷인데 볼이 3개만 적힌 칸 등) 막지 않고 불리하게만 한다
+BREAK = np.log(.04)
+
+
+class PitchModel:
+    def __init__(self, path=BASE_MODEL):
+        self.session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+
+    def maps(self, inputs):
+        x, out = np.asarray(inputs), 0
+        for dy, dx in SHIFTS:
+            z = self.session.run(None, {"strips": np.roll(x, (dy, dx), (2, 3)).astype(np.float32) / 255})[0]
+            out = out + np.roll(1 / (1 + np.exp(-z)), (-dy // P.STRIDE, -dx // P.STRIDE), (2, 3))
+        return out / len(SHIFTS)
+
+
+def peaks(m):
+    """[(종류별 확률, 가로선, 넘침, x, y)] 적은 순서대로. 투구란은 위에서 아래로, 넘친 것은 아래에서 위로 적는다."""
+    n = len(P.NAMES)
+    top = m[:n].max(axis=0)
+    spots = np.argwhere((top == cv2.dilate(top, np.ones((3, 3)))) & (top > LOW))
+    out = []
+    for y, x in sorted(spots, key=lambda q: -top[q[0], q[1]]):
+        if any(abs(y - o[4]) <= 2 and abs(x - o[3]) <= 2 for o in out):
+            continue  # 한 기호에 봉우리가 둘
+        kinds = m[:n, max(0, y - 1):y + 2, max(0, x - 1):x + 2].max(axis=(1, 2))
+        out.append((kinds, float(m[P.TICK, y, x]), float(m[P.OVER, y, x]), int(x), int(y)))
+    return sorted(out, key=lambda o: (o[2] > .5, -o[4] if o[2] > .5 else o[4]))
+
+
+def _step(state, k):
+    """볼카운트를 한 칸 옮긴다. (새 상태, 규칙 위반 여부)"""
+    b, s, end = state
+    if k in EVENTS:
+        return state, False
+    broken = end is not None
+    if k in BALLS:
+        b += 1
+    elif k in STRIKES:
+        s += 1
+    elif k == "F":
+        s = min(2, s + 1)
+    elif k == "BF":
+        s += 1
+    end = "X" if k == "X" else "H" if k == "H" else "B" if b >= 4 else "K" if s >= 3 else None
+    return (min(b, 4), min(s, 3), end), broken
+
+
+def _fits(state, last, result):
+    """타석 결과와 마지막 투구가 맞는지. result가 None이면(타석이 아닌 칸) 모두 맞다."""
+    end = state[2]
+    if result is None:
+        return True
+    if last is None:  # 타석인데 투구가 없다
+        return result == "intentional_walk"
+    if result == "walk":
+        return end == "B"
+    if result == "intentional_walk":
+        return end in ("X", "B")
+    if result == "strikeout":
+        return end == "K"
+    if result == "hit_by_pitch":
+        return last == "B"
+    return end == "H"
+
+
+def decode(found, result=None):
+    """봉우리들 가운데 확률과 볼카운트 규칙을 함께 따져 가장 그럴듯한 투구 순서를 고른다."""
+    beam = {((0, 0, None), None): (0.0, [])}
+    for o in found:
+        kinds, best = o[0], {}
+        options = [(None, np.log(max(1e-3, 1 - kinds.sum())))]
+        options += [(P.NAMES[i], np.log(kinds[i])) for i in np.argsort(-kinds)[:4] if kinds[i] > .02]
+        for (state, last), (score, seq) in beam.items():
+            for k, w in options:
+                if k is None:
+                    key, v = (state, last), (score + w, seq)
+                else:
+                    new, broken = _step(state, k)
+                    key, v = (new, k if k not in EVENTS else last), (score + w + (BREAK if broken else 0), seq + [(k, o)])
+                if key not in best or best[key][0] < v[0]:
+                    best[key] = v
+        beam = best
+    (state, last), (_, seq) = max(beam.items(), key=lambda q: q[1][0] + (0 if _fits(*q[0], result) else BREAK))
+    out = [{"kind": k, "running": o[1] > .5, "at": [o[3], o[4]],
+            "sure": bool(o[0][P.NAMES.index(k)] >= SURE and abs(o[1] - .5) > .2)} for k, o in seq]
+    dropped = any(o[0].max() > .4 and all(o is not q[1] for q in seq) for o in found)
+    ok = _fits(state, last, result) and not any(_broken(seq)) and not dropped
+    return {"pitches": out, "count": sum(p["kind"] in P.PITCHES for p in out),
+            "unsure": not ok or not all(p["sure"] for p in out)}
+
+
+def _broken(seq):
+    state = (0, 0, None)
+    for k, _ in seq:
+        state, bad = _step(state, k)
+        yield bad
+
+
+def text(cell):
+    """사람과 시험용 짧은 표기. 가로선은 그 투구 뒤에 '-' 를 붙인다."""
+    return " ".join(p["kind"] + ("-" if p["running"] else "") for p in cell["pitches"])
+
+
+def read_pitches(grid, results=None, model=None):
+    """{(열, 행): decode 결과}. results: {(열, 행): 타석 결과}"""
+    model, inputs = model or PitchModel(), P.strip_inputs(grid)
+    keys = list(inputs)
+    maps = model.maps(np.stack([inputs[k] for k in keys]))
+    return {k: decode(peaks(m), (results or {}).get(k)) for k, m in zip(keys, maps)}
+
+
+def in_order(grid, readings, pas, model=None):
+    """투구가 있거나 투수가 바뀐 칸을 경기 순서대로. 타석이 끝나지 않은 칸(주자 아웃으로 이닝 종료 등)도 넣는다."""
+    inning, due = {p.column: p.inning for p in pas}, {}
+    for p in pas:
+        due.setdefault(p.column, p.slot)
+    results = {(c, int(r[1:]) - 1): v.get("result") if v.get("pa") else None
+               for c, reading in readings for r, v in reading["cells"].items()}
+    n = len(grid.rows)
+    rows = [{"inning": inning[c], "column": c, "slot": r + 1, "result": results.get((c, r)), "text": text(v), **v}
+            for (c, r), v in read_pitches(grid, results, model).items() if c in inning and (v["pitches"] or results.get((c, r)))]
+    return sorted(rows, key=lambda q: (q["inning"], q["column"], (q["slot"] - due[q["column"]]) % n))
+
+
+def by_pitcher(rows):
+    """교체 표시로 나눈 투수별 투구수. 타석 도중에 바뀌면 그 앞뒤 투구를 나눠 센다."""
+    def new(q):
+        return {"pitches": 0, "kinds": dict.fromkeys(P.PITCHES, 0), "batters": 0, "unsure": 0,
+                "from": f"{q['inning']}회 {q['slot']}번 타자"}
+    out = []
+    for q in rows:
+        if not out:
+            out.append(new(q))
+        for p in q["pitches"]:
+            if p["kind"] == "C" and (out[-1]["pitches"] or out[-1]["batters"]):
+                out.append(new(q))
+            elif p["kind"] in P.PITCHES:
+                out[-1]["pitches"] += 1
+                out[-1]["kinds"][p["kind"]] += 1
+        out[-1]["batters"] += bool(q["result"])  # 도중에 바뀌면 끝낸 투수에게 센다
+        out[-1]["unsure"] += q["unsure"]
+    return out

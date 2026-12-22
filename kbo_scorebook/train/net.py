@@ -37,6 +37,16 @@ class CellNet(nn.Module):
         return (self.center[1](c), self.result[1](r), *how, *by)
 
 
+def average(old, new, n):
+    """학습 후반 가중치의 평균. 초반에는 빨리 따라가 처음의 무작위 가중치가 남지 않게 한다."""
+    k = max(.002, 10 / (int(n) + 10))
+    for a, b in zip(old, new):
+        if a.is_floating_point():
+            a.lerp_(b, k)
+        else:
+            a.copy_(b)
+
+
 def save_weights(net, path):
     np.savez_compressed(path, **{k: v.cpu().numpy() for k, v in net.state_dict().items()})
 

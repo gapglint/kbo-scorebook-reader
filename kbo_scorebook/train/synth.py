@@ -94,12 +94,13 @@ WIDE = {"-": .7, "(": .4, ")": .4, "1": .5, "W": 1.2, "I": .6}
 class Pen:
     """기록원 한 명의 버릇(굵기, 기울기, 흔들림)을 정하고 두 장(검정, 빨강)에 그린다."""
 
-    def __init__(self, rng):
-        self.r = rng
-        self.dark, self.red = np.zeros((S, S), np.uint8), np.zeros((S, S), np.uint8)
+    def __init__(self, rng, size=SIZE):
+        self.r, self.size = rng, size * K
+        self.dark, self.red = np.zeros((self.size, self.size), np.uint8), np.zeros((self.size, self.size), np.uint8)
         # 가는 샤프(약 2px)부터 저해상도 사진의 뭉툭한 글씨(약 7px)까지
-        self.thick = K * SIZE / 128 * float(np.exp(rng.uniform(np.log(1.6), np.log(7))))
+        self.thick = K * size / 128 * float(np.exp(rng.uniform(np.log(1.6), np.log(7))))
         self.wide = rng.uniform(.8, 1.35)
+        self.aspect = 1.0
         self.shear, self.wob = rng.normal(-.08, .12), rng.uniform(.01, .085)
         self.square = rng.random() < .3
 
@@ -114,12 +115,13 @@ class Pen:
                 p = q
         t = max(1, int(round(self.thick * thick * self.r.uniform(.85, 1.15))))
         ink = int(self.r.uniform(170, 255))
-        cv2.polylines(self.red if red else self.dark, [np.round(p * S * 16).astype(np.int32)], False, ink, t,
+        cv2.polylines(self.red if red else self.dark, [np.round(p * self.size * 16).astype(np.int32)], False, ink, t,
                       cv2.LINE_AA, 4)
 
     def text(self, s, cx, cy, h, w=None, red=False):
         """가운데가 (cx, cy), 높이 h인 글자들. w를 주면 그 폭에 맞춰 줄인다."""
         sizes = [WIDE.get(c, .72 if c not in KANJI else .95) * h * self.wide for c in s]
+        sizes = [v * self.aspect for v in sizes]
         gap = h * self.r.uniform(.02, .2)
         total = sum(sizes) + gap * (len(s) - 1)
         k = min(1, w / total) if w else 1
@@ -139,6 +141,7 @@ class Pen:
 
     def circle(self, cx, cy, rx, ry=None):
         ry, a = ry or rx * self.r.uniform(.8, 1.1), self.r.uniform(-140, -40)
+        rx *= self.aspect
         pts = _arc(cx, cy, rx, ry, a, a + self.r.uniform(345, 400), 16)
         self.stroke(np.array(pts) + self.r.normal(0, .004, (16, 2)), wob=.002)
 
@@ -387,15 +390,17 @@ def _pick(r, table):
     return k[r.choice(len(k), p=w / w.sum())]
 
 
-def sample(rng, style=None, clean=False):
+def sample(rng, style=None, clean=False, aspect=None):
     """(모델 입력, 정답 번호 dict). 정답 형식은 labels.targets 와 같다.
 
     style: 같은 숫자를 주면 같은 필기 버릇을 쓴다. clean: 인쇄선과 사진 손상을 넣지 않는다(실제 용지에 얹을 때).
+    aspect: 칸의 세로/가로. 납작한 칸(작은 값)은 정사각형으로 늘리면 글씨가 홀쭉해진다. 용지마다 0.7~1.15.
     """
     r, p = rng, Pen(rng)
     if style is not None:
         q = Pen(np.random.default_rng(style))
         p.thick, p.wide, p.shear, p.wob = q.thick, q.wide, q.shear, q.wob
+    p.aspect = aspect or (r.uniform(.85, 1.15) if r.random() < .7 else r.uniform(.62, .85))
     coloured = r.random() < .6
     if not clean:
         _printed(p)

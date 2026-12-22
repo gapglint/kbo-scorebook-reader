@@ -1,0 +1,57 @@
+import unittest
+
+import numpy as np
+
+from kbo_scorebook.core import text as T
+from kbo_scorebook.predict import pitcher_table, text
+
+
+def picture(s, sure=.97, doubts=()):
+    """글자열을 또렷하게 읽은 모델 출력. doubts: (몇 번째 글자, 헷갈리는 번호, 그 확률)"""
+    p = np.full((48, len(T.VOCAB)), 1e-6)
+    p[:, 0] = 1
+    for i, c in enumerate(T.encode(s)):
+        p[4 * i + 2] = 1e-6
+        p[4 * i + 2, c] = sure
+        for j, d, v in doubts:
+            if i == j:
+                p[4 * i + 2, d], p[4 * i + 2, c] = v, 1 - v
+    return np.log(p / p.sum(1, keepdims=True))
+
+
+class TextTest(unittest.TestCase):
+    def test_syllables_survive_the_round_trip(self):
+        for s in ("홍길동", "가나다", "뷰캐넌", "값읽닭"):
+            self.assertEqual(text.name(picture(s))[0], s)
+        self.assertIsNone(T.encode("金"))
+
+    def test_roster_settles_a_doubtful_name(self):
+        p = picture("홍길동", doubts=[(6, T.CODE["초ㄹ"], .6)])
+        self.assertEqual(text.name(p)[0], "홍길롱")
+        self.assertEqual(text.name(p, ("김철수", "홍길동"))[0], "홍길동")
+
+    def test_name_outside_the_roster_is_not_forced(self):
+        self.assertEqual(text.name(picture("홍길동"), ("김철수",))[0], "홍길동")
+
+    def test_numbers(self):
+        self.assertEqual([text.number(picture(s))[0] for s in ("85", "7", ".", "100", "11")], ["85", "7", ".", "100", "11"])
+
+
+class TableTest(unittest.TestCase):
+    def test_totals_settle_a_doubtful_digit(self):
+        near = lambda a, b: [(a, np.log(.6)), (b, np.log(.4))]
+        one = lambda a: [(a, np.log(.99))]
+        cand = {"batters": one(22), "ab": near(17, 12), "sh": one(0), "sf": one(0), "bb": one(8), "hbp": one(2)}
+        value, ok = pitcher_table._settle(cand)
+        self.assertEqual((value["ab"], ok), (12, True))
+        cand["bb"] = one(4)
+        self.assertFalse(pitcher_table._settle(cand)[1])
+
+    def test_check_reports_differences(self):
+        table = [{"name": "가나다", "pitches": 85, "batters": 22}]
+        self.assertEqual(pitcher_table.check(table, [{"pitches": 85, "batters": 22}]), [])
+        self.assertEqual(len(pitcher_table.check(table, [{"pitches": 88, "batters": 22}])), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

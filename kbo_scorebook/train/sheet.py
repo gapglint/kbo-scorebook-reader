@@ -21,7 +21,7 @@ def fill(form, rng, share=.8):
         style = int(rng.integers(1 << 31))  # 같은 열은 같은 사람이 쓴 것처럼
         left = x0 + int((x1 - x0) * g.strip)
         for r, (y0, y1) in enumerate(g.rows):
-            ink, truth[c, r] = synth.sample(rng, style=style, clean=True)
+            ink, truth[c, r] = synth.sample(rng, style=style, clean=True, aspect=(y1 - y0) / (x1 - left))
             w, h = x1 - left, y1 - y0
             dark, red = (cv2.resize(a, (w, h), interpolation=cv2.INTER_AREA).astype(np.float32)[..., None] / 255 for a in ink)
             box = img[y0:y1, left:x1]
