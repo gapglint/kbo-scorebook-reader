@@ -49,6 +49,7 @@ class Hand:
         self.tick = r.normal(.35, .25)                   # 가로선 기울기
         self.w, self.h = r.uniform(.55, .95), r.uniform(.62, .98)
         self.bar = r.uniform(.42, 1.1)                   # 헛스윙 선 길이
+        self.slash = r.uniform(.5, 1.3) if r.random() < .25 else 0  # 헛스윙을 ⊘로 쓰는 사람
         self.jit = r.uniform(.02, .09)
 
     def draw(self, p, k, x, y, w, h, red=False):
@@ -69,7 +70,8 @@ class Hand:
             ring(.5 * f, .5)
             if k != "S":
                 a, t = self.bar * r.uniform(.8, 1.3), r.normal(0, .08)
-                st([(-a * r.uniform(.7, 1.1), t + r.normal(0, .06)), (a * r.uniform(.8, 1.3), t + r.normal(0, .06))])
+                u, v, k_ = r.uniform(.7, 1.1), r.uniform(.8, 1.3), self.slash * r.uniform(.8, 1.2) * .8
+                st([(-a * u, t + a * u * k_ + r.normal(0, .06)), (a * v * (.8 if k_ else 1), t - a * v * k_ * .8 + r.normal(0, .06))])
             if k == "BW":
                 for t in np.linspace(-.4, .4, 7):
                     st([(-.45 * np.sqrt(1 - (2 * t) ** 2), t), (.45 * np.sqrt(1 - (2 * t) ** 2), t + .04)], thick=1.5)
@@ -279,7 +281,7 @@ def _finish(p, r, pts, mask):
 def sample(r):
     """(입력, [(종류 번호, 가로선, 넘침, x, y)]) — 적은 순서대로"""
     p, hand = Pen(r, P.HEIGHT), Hand(r)
-    p.thick *= .65
+    p.thick *= .72
     p.aspect = 1.0
     seq = _sequence(r)
     h = BOTTOM - TOP
@@ -311,7 +313,7 @@ def sample(r):
                 fit = i
         if over:
             j = i - fit
-            x = sx + side * (half * r.uniform(1.25, 1.75) + step * r.uniform(.0, .22))
+            x = sx + side * (half * r.uniform(1.25, 1.9) + step * r.uniform(.0, .8 if j else 1.1))
             if side > 0 and j == 0 and r.random() < .3:
                 x = sx + half * r.uniform(.75, 1.2)
             if j == 0:

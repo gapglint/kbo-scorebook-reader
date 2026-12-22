@@ -53,6 +53,17 @@ class PitchTest(unittest.TestCase):
         rows = [{"inning": 1, "slot": 1, "result": "out", **first}, {"inning": 1, "slot": 2, "result": "hit", **c}]
         self.assertEqual([(t["pitches"], t["batters"]) for t in R.by_pitcher(rows)], [(3, 1), (1, 1)])
 
+    def test_red_wave_on_top_and_left_is_a_change(self):
+        x = np.zeros((3, P.HEIGHT, P.WIDTH), np.uint8)
+        x[2] = P.strip_mask(20)
+        self.assertFalse(R.red_change(x))
+        x[1, 12:15, 60:150] = 200
+        self.assertFalse(R.red_change(x))  # 위쪽 선만으로는 정하지 않는다
+        x[1, 12:120, 58:61] = 200
+        self.assertTrue(R.red_change(x))
+        m = R.add_change(spots(({"H": .9}, 0, 0, 20, 7)), x)
+        self.assertEqual(R.text(R.decode(R.peaks(m), "out")), "C H")
+
     def test_empty_strip(self):
         self.assertEqual(read()["pitches"], [])
         self.assertFalse(read()["unsure"])

@@ -29,6 +29,27 @@ class PitchModel:
         return out / len(SHIFTS)
 
 
+def red_change(x):
+    """칸 위쪽과 왼쪽을 따라 붉은 물결선이 있으면 True(색이 있는 기록지에서만 쓸 수 있다)."""
+    red, left = x[1] > 70, int(np.argmax(x[2][0] > 0))
+    h = P.HEIGHT
+    top = red[:round(.115 * h), max(0, left - 4):].any(axis=0).mean()
+    side = red[round(.04 * h):round(.78 * h), max(0, left - 14):left + 12].any(axis=1).mean()
+    return top > .3 and side > .4
+
+
+def add_change(m, x):
+    """투수 교체를 놓치지 않게, 붉은 선이 분명하면 칸 맨 위에 교체 표시를 더한다."""
+    if red_change(x):
+        c, top = P.NAMES.index("C"), max(2, P.HEIGHT // P.STRIDE // 12)
+        if m[c, :top + 3].max() < .9:
+            m = m.copy()
+            m[c, :top + 3] = 0
+            m[:len(P.NAMES), 0, m.shape[2] // 2] = 0
+            m[c, 0, m.shape[2] // 2] = .95
+    return m
+
+
 def peaks(m):
     """[(종류별 확률, 가로선, 넘침, x, y)] 적은 순서대로. 투구란은 위에서 아래로, 넘친 것은 아래에서 위로 적는다."""
     n = len(P.NAMES)
@@ -122,7 +143,7 @@ def read_pitches(grid, results=None, model=None):
     model, inputs = model or PitchModel(), P.strip_inputs(grid)
     keys = list(inputs)
     maps = model.maps(np.stack([inputs[k] for k in keys]))
-    return {k: decode(peaks(m), (results or {}).get(k)) for k, m in zip(keys, maps)}
+    return {k: decode(peaks(add_change(m, inputs[k])), (results or {}).get(k)) for k, m in zip(keys, maps)}
 
 
 def in_order(grid, readings, pas, model=None):
