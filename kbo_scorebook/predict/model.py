@@ -8,8 +8,9 @@ from ..core import cells, trace
 from ..core.labels import BASES, CENTER, HOW, NOT_PA, RESULT
 from . import rules
 
-BASE_MODEL = Path(__file__).parents[1] / "models" / "base.onnx"
-SURE = 0.7  # 확률이 이보다 낮은 항목은 사람이 확인하도록 표시한다
+_MODELS = Path(__file__).parents[1] / "models"
+BASE_MODEL = f"{_MODELS / 'base.onnx'},{_MODELS / 'base2.onnx'}"  # 따로 학습한 두 모델의 확률을 평균 낸다
+SURE = 0.55  # 확률이 이보다 낮은 항목은 사람이 확인하도록 표시한다
 
 SHIFTS = ((0, 0), (0, -4), (0, 4), (-4, 0), (4, 0))
 
@@ -21,16 +22,17 @@ def _softmax(z):
 
 class Model:
     def __init__(self, path=BASE_MODEL):
-        self.session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
-        self.names = [o.name for o in self.session.get_outputs()]
+        """path: 모델 파일. 쉼표로 여럿을 주면 함께 읽어 평균 낸다."""
+        self.sessions = [onnxruntime.InferenceSession(p, providers=["CPUExecutionProvider"]) for p in str(path).split(",")]
+        self.names = [o.name for o in self.sessions[0].get_outputs()]
 
     def probs(self, inputs):
         """{항목: (칸 수, 종류 수) 확률}. 조금씩 밀어 다섯 번 읽고 평균 낸다."""
-        runs = [self._once(np.roll(inputs, s, (2, 3))) for s in SHIFTS]
+        runs = [self._once(m, np.roll(inputs, s, (2, 3))) for s in SHIFTS for m in self.sessions]
         return {n: np.mean([r[n] for r in runs], axis=0) for n in self.names}
 
-    def _once(self, inputs):
-        out = self.session.run(None, {"cells": np.asarray(inputs, np.float32) / 255})
+    def _once(self, session, inputs):
+        out = session.run(None, {"cells": np.asarray(inputs, np.float32) / 255})
         return {n: _softmax(z) for n, z in zip(self.names, out)}
 
 

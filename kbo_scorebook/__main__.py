@@ -73,7 +73,7 @@ def print_table(g, rows, names):
 def main():
     ap = argparse.ArgumentParser(prog="kbo_scorebook")
     ap.add_argument("image")
-    ap.add_argument("--model", help="쓸 모델 파일(.onnx). 없으면 기본 모델")
+    ap.add_argument("--model", help="쓸 모델 파일(.onnx). 쉼표로 여럿을 주면 평균 낸다. 없으면 기본 모델")
     ap.add_argument("--llm", nargs="?", const="default", help="비전 LLM으로 읽기(모델 이름을 줄 수 있음)")
     ap.add_argument("--linescore", help="기록지 점수표의 이닝별 득점(검산용)")
     ap.add_argument("--pitch-count", help="기록지 하단의 이닝별 투구수(검산용)")
