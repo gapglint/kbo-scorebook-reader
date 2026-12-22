@@ -4,7 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 
-from . import game, grid, read
+from . import game, grid, read, trace
 
 
 def main():
@@ -25,6 +25,7 @@ def main():
         return
     with ThreadPoolExecutor(8) as ex:
         readings = list(zip(cols, ex.map(lambda i: read.read_column(grid.column_pngs(g, i), a.model, rows=len(g.rows)), cols)))
+    trace.refine_all(g, readings)
     pas = game.assemble(readings)
     expected = [int(x) for x in a.linescore.split(",")] if a.linescore else None
 

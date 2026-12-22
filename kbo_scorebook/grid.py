@@ -23,6 +23,7 @@ class Grid:
     cols: list  # [(x0, x1)] 이닝 열. 왼쪽의 볼카운트란 포함
     header: tuple  # (y0, y1) 이닝 번호 행
     rows: list  # [(y0, y1)] 타순 1~9
+    strip: float = 0.22  # 열 너비에서 볼카운트란이 차지하는 비율
 
 
 def _binary(gray):
@@ -109,6 +110,12 @@ def inning_columns(xs, tol=0.04):
     return [(s, s + width) for s in best]
 
 
+def strip_ratio(xs, cols):
+    """열 너비에서 왼쪽 볼카운트란의 비율."""
+    r = [(x - x0) / (x1 - x0) for x0, x1 in cols for x in xs if 0.12 <= (x - x0) / (x1 - x0) <= 0.35]
+    return float(np.median(r)) if r else 0.22
+
+
 def batter_rows(ys, tol=0.04):
     """같은 높이로 이어지는 가장 긴 구간 = 이닝 번호 행 + 타순 1~9.
     아래가 잘린 사진이면 9번까지 없을 수 있다."""
@@ -133,7 +140,8 @@ def detect(path):
     img = load(path)
     xs, ys = line_positions(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
     header, rows = batter_rows(ys)
-    return Grid(img, inning_columns(xs), header, rows)
+    cols = inning_columns(xs)
+    return Grid(img, cols, header, rows, strip_ratio(xs, cols))
 
 
 def _png(img):

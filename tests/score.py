@@ -2,7 +2,7 @@
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-from kbo_scorebook import game, grid, read
+from kbo_scorebook import game, grid, read, trace
 from tests import truth
 
 
@@ -32,7 +32,8 @@ def main():
         res = dict(zip(jobs, ex.map(lambda j: read.read_column(grid.column_pngs(grids[j[1]], j[2]), j[0]), jobs)))
     for m in models:
         for s in "AB":
-            got = [(i + 1, r) for (mm, ss, i), r in res.items() if (mm, ss) == (m, s)]
+            got = trace.refine_all(grids[s], [(i, r) for (mm, ss, i), r in res.items() if (mm, ss) == (m, s)])
+            got = [(i + 1, r) for i, r in got]
             n, hit, bad = score(truth.readings(s), got)
             pas = game.assemble(got)
             print(f"{m} {s}: 칸 {n} | 결과 {hit[0]} 가운데 {hit[1]} 타점 {hit[2]} 전부 {hit[3]} | 득점 {game.line_score(pas)}"

@@ -112,6 +112,8 @@ def check(pas, readings, expected=None):
         if outs != [1, 2, 3]:
             issues.append(f"{inning}회: 아웃 표시가 {outs} (1·2·3이어야 함)")
         for p in ps:
+            if "result" in p.unsure:
+                issues.append(f"{inning}회 {p.slot}번: 타석 결과가 불확실함({p.result})")
             if p.center is None:
                 issues.append(f"{inning}회 {p.slot}번: 아웃·득점·잔루 표시 없음")
             if p.result in ("out", "strikeout", "sac_bunt", "sac_fly") and p.center not in OUTS:
