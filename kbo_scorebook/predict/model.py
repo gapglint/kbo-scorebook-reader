@@ -5,10 +5,13 @@ import numpy as np
 import onnxruntime
 
 from ..core import cells, trace
-from ..core.labels import BASES, BY_HOW, CENTER, HOW, NOT_PA, RESULT
+from ..core.labels import BASES, CENTER, HOW, NOT_PA, RESULT
+from . import rules
 
 BASE_MODEL = Path(__file__).parents[1] / "models" / "base.onnx"
 SURE = 0.7  # 확률이 이보다 낮은 항목은 사람이 확인하도록 표시한다
+
+SHIFTS = ((0, 0), (0, -4), (0, 4), (-4, 0), (4, 0))
 
 
 def _softmax(z):
@@ -22,41 +25,36 @@ class Model:
         self.names = [o.name for o in self.session.get_outputs()]
 
     def probs(self, inputs):
-        """{항목: (칸 수, 종류 수) 확률}"""
+        """{항목: (칸 수, 종류 수) 확률}. 조금씩 밀어 다섯 번 읽고 평균 낸다."""
+        runs = [self._once(np.roll(inputs, s, (2, 3))) for s in SHIFTS]
+        return {n: np.mean([r[n] for r in runs], axis=0) for n in self.names}
+
+    def _once(self, inputs):
         out = self.session.run(None, {"cells": np.asarray(inputs, np.float32) / 255})
         return {n: _softmax(z) for n, z in zip(self.names, out)}
 
 
-def decode(p, i):
-    """i번째 칸의 확률 -> 라벨 형식"""
+def cell_label(p, i, center=None, after=()):
+    """i번째 칸의 확률 -> 라벨 형식. center: 타석이면 규칙으로 고른 가운데 표시 번호, 타석이 아니면 None"""
     unsure = []
 
-    def top(head, names, field):
-        v = p[head][i]
-        k = int(v.argmax())
-        if v[k] < SURE:
+    def sure(head, k, field):
+        if p[head][i][k] < SURE:
             unsure.append(field)
-        return names[k]
 
-    center, result = top("center", CENTER, "center"), top("result", RESULT, "result")
-    if center in NOT_PA and result == "empty" or center in ("end", "sub"):
-        return {"pa": False, "center": None if center == "none" else center, "unsure": unsure}
-    if result == "empty":  # 가운데 표시는 있는데 결과가 비었다고 읽음: 다음으로 그럴듯한 결과를 쓰고 표시
-        result = RESULT[1 + int(p["result"][i][1:].argmax())]
-        unsure.append("result")
-    cell = {"pa": True, "result": "single" if result == "hit" else result,
-            "center": None if center == "none" else center}
-    for b in BASES:
-        how = top(b, HOW, b)
-        if how == "none":
-            cell[b] = None
-            continue
-        by = None
-        if how in BY_HOW:
-            by = 1 + int(p[b + "_by"][i][1:].argmax())
-            if p[b + "_by"][i][by] < SURE:
-                unsure.append(b)
-        cell[b] = {"how": how, "by": by}
+    if center is None:
+        k = max((CENTER.index(c) for c in NOT_PA), key=lambda k: p["center"][i][k])
+        sure("center", k, "center")
+        return {"pa": False, "center": None if CENTER[k] == "none" else CENTER[k], "unsure": unsure}
+    r = rules.best_result(p, i, center)
+    sure("center", center, "center")
+    sure("result", r, "result")
+    cell = {"pa": True, "result": "single" if RESULT[r] == "hit" else RESULT[r], "center": CENTER[center]}
+    for b, (how, by) in zip(BASES, rules.moves(p, i, center, after)):
+        sure(b, HOW.index(how), b)
+        if by is not None:
+            sure(b + "_by", by, b)
+        cell[b] = None if how == "none" else {"how": how, "by": by}
     cell["unsure"] = sorted(set(unsure))
     return cell
 
@@ -67,8 +65,13 @@ def read_sheet(grid, model=None):
     inputs = cells.cell_inputs(grid)
     keys = list(inputs)
     p = model.probs(np.stack([inputs[k] for k in keys]))
-    out = {}
-    for i, (col, row) in enumerate(keys):
-        out.setdefault(col, {"header": {}, "cells": {}})["cells"][f"r{row + 1}"] = decode(p, i)
+    n, out = len(grid.rows), {}
+    chosen = rules.batting_order(p, (len(grid.cols), n))
+    for col, pick in enumerate(chosen):
+        centers = pick[1] if pick else {}
+        r = {f"r{row + 1}": cell_label(p, col * n + row, centers.get(row),
+                                       rules.later_batters(chosen, col, row) if row in centers else ())
+             for row in range(n)}
+        out[col] = {"header": {}, "cells": r}
     readings = [(c, r) for c, r in sorted(out.items()) if any(v["pa"] for v in r["cells"].values())]
     return trace.refine_all(grid, readings)

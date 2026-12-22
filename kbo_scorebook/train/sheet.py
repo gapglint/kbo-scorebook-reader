@@ -14,7 +14,7 @@ from . import synth
 
 
 def fill(form, rng, share=.8):
-    """(필기를 얹은 사진, {(열, 행): 정답 번호}). 뒤쪽 열은 비워 둔다."""
+    """(필기를 얹은 사진, {(열, 행): 정답 번호}, 빈 용지의 격자). 뒤쪽 열은 비워 둔다."""
     g = grid.detect(form)
     img, truth = g.image.astype(np.float32), {}
     for c, (x0, x1) in enumerate(g.cols[:round(len(g.cols) * share)]):
@@ -27,7 +27,7 @@ def fill(form, rng, share=.8):
             box = img[y0:y1, left:x1]
             box[:] = box * (1 - dark) + np.array([70, 65, 65]) * dark
             box[:] = box * (1 - red) + np.array([60, 50, 210]) * red
-    return photograph(img, rng), truth
+    return photograph(img, rng), truth, g
 
 
 def photograph(img, rng):
@@ -54,7 +54,7 @@ def main():
     model = Model(a.model)
     for f in a.forms:
         for k in range(a.copies):
-            photo, truth = fill(f, np.random.default_rng([77, k]))
+            photo, truth, form = fill(f, np.random.default_rng([77, k]))
             out = Path(a.save) / f"{Path(f).stem}-{k}.jpg"
             cv2.imwrite(str(out), photo)
             try:
@@ -65,8 +65,15 @@ def main():
             used = grid.used_columns(g)
             want = sorted({c for c, _ in truth})
             x = cells.cell_inputs(g)
-            if (len(g.cols), len(g.rows)) != (len(x) // len(g.rows), 9) or max(want) >= len(g.cols):
+            if (len(g.cols), len(g.rows)) != (len(form.cols), len(form.rows)):
                 print(f"{out.name}: 격자 크기가 다름 {len(g.cols)}×{len(g.rows)}")
+                continue
+            # 사진을 비틀 때 움직이는 정도(반 칸 미만)보다 크게 어긋나면 행이나 열이 밀린 것이다
+            k = form.image.shape[1] / g.image.shape[1]
+            off = max(abs(g.cols[0][0] * k - form.cols[0][0]) / (form.cols[0][1] - form.cols[0][0]),
+                      abs(g.rows[0][0] * k - form.rows[0][0]) / (form.rows[0][1] - form.rows[0][0]))
+            if off > 0.5:
+                print(f"{out.name}: 격자가 밀림({off:.2f}칸)")
                 continue
             p = model.probs(np.stack([x[k] for k in truth]))
             acc = {}

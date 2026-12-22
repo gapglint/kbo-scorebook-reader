@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 SLOTS = 9
+STRIP = (0.07, 0.35)  # 볼카운트란이 열 너비에서 차지하는 비율의 범위
 MIN_WIDTH = 2400  # 작은 사진은 이만큼 키워서 선을 찾는다
 
 
@@ -134,25 +135,19 @@ def line_positions(gray):
     return _cluster(xs, gap), _cluster(ys, gap)
 
 
-def broken_lines(gray, y0, y1, least=0.45):
-    """y0~y1 구간의 세로선. 글씨에 끊긴 조각의 길이를 합쳐서 본다."""
-    h, w = gray.shape
-    band = _binary(gray)[y0:y1]
-    run = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(9, (y1 - y0) // 40)))
-    mask = cv2.morphologyEx(band, cv2.MORPH_OPEN, run)
-    r = max(1, w // 1200)  # 조금 기운 선은 옆 픽셀로 이어진다
-    cover = (cv2.dilate(mask, np.ones((1, 2 * r + 1), np.uint8)) > 0).mean(axis=0)
-    out, x = [], 0
+def broken_lines(bw, run, near, least=0.45):
+    """세로선의 x 목록. 글씨에 끊긴 조각의 길이를 합쳐서 본다. 가로선은 전치해서 넣는다.
+    run: 조각의 최소 길이(점선은 뺀다). near: 조금 기운 선을 이어 주는 옆 픽셀 수."""
+    mask = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, run)))
+    cover = (cv2.dilate(mask, np.ones((1, 2 * near + 1), np.uint8)) > 0).mean(axis=0)
+    out, x, w = [], 0, len(cover)
     while x < w:
-        if cover[x] < least:
-            x += 1
-            continue
         e = x
         while e < w and cover[e] >= least:
             e += 1
-        if e - x <= w // 200:  # 넓은 얼룩은 선이 아니다
+        if 0 < e - x <= 8 * near:  # 넓은 얼룩은 선이 아니다
             out.append((x + e - 1) // 2)
-        x = e
+        x = max(e, x + 1)
     return out
 
 
@@ -160,7 +155,7 @@ def inning_columns(xs, tol=0.04):
     """(좁은 볼카운트란 + 넓은 타석칸)이 같은 간격으로 반복되는 구간을 찾는다."""
     starts = []
     for a, b, c in zip(xs, xs[1:], xs[2:]):
-        if 0.15 <= (b - a) / (c - a) <= 0.32:
+        if STRIP[0] <= (b - a) / (c - a) <= 0.32:
             starts.append((a, c - a))
     best = []
     for _, pitch in starts:
@@ -194,8 +189,8 @@ def _extend(cols, xs, tol=0.03):
             a, b = sorted((edge, min(hit, key=lambda x: abs(x - edge - side * k * pitch))))
             w = (b - a) / k
             at = [divmod((x - a) / w, 1) for x in xs if a + 0.05 * w < x < b - 0.05 * w]
-            strips = {int(n) for n, f in at if 0.12 <= f <= 0.35}
-            if any(0.05 < f < 0.95 and not 0.12 <= f <= 0.35 for _, f in at) or len(strips) < k - 1:
+            strips = {int(n) for n, f in at if STRIP[0] <= f <= STRIP[1]}
+            if any(0.05 < f < 0.95 and not STRIP[0] <= f <= STRIP[1] for _, f in at) or len(strips) < k - 1:
                 return []
             return [(round(a + w * n), round(a + w * (n + 1))) for n in range(k)]
         return []
@@ -209,7 +204,7 @@ def _extend(cols, xs, tol=0.03):
 
 def strip_ratio(xs, cols):
     """열 너비에서 왼쪽 볼카운트란의 비율."""
-    r = [(x - x0) / (x1 - x0) for x0, x1 in cols for x in xs if 0.12 <= (x - x0) / (x1 - x0) <= 0.35]
+    r = [(x - x0) / (x1 - x0) for x0, x1 in cols for x in xs if STRIP[0] <= (x - x0) / (x1 - x0) <= STRIP[1]]
     return float(np.median(r)) if r else 0.22
 
 
@@ -233,12 +228,46 @@ def batter_rows(ys, tol=0.04):
     return rows[0], rows[1:]
 
 
+def split_header(gray, cols, strip, header, rows, ys):
+    """번호 행의 높이는 용지마다 다르다. 볼카운트선은 타순 행에만 있으므로, 번호 행으로 본 곳에
+    그 선이 있으면 거기가 1번 타순이다."""
+    bw = _binary(gray)
+
+    def has_strip(y0, y1):
+        m = (y1 - y0) // 8
+        r = max(2, gray.shape[1] // 600)
+        cover = []
+        for x0, x1 in cols:
+            x = round(x0 + strip * (x1 - x0))
+            part = bw[y0 + m:y1 - m, max(0, x - r):x + r + 1]
+            cover.append(float((part > 0).any(axis=1).mean()))
+        return float(np.median(cover)) > 0.6
+
+    if not has_strip(*header):
+        return header, rows[:SLOTS]
+    h = header[1] - header[0]
+    above = [y for y in ys if 0.5 * h <= header[0] - y <= 2 * h]
+    top = max(above) if above else max(0, header[0] - h)
+    return (top, header[0]), ([header] + rows)[:SLOTS]
+
+
 def detect(path):
     img = load(path)
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     xs, ys = line_positions(gray)
-    header, rows = batter_rows(ys)
-    joined = _cluster(xs + broken_lines(gray, rows[0][0], rows[-1][1]), max(3, img.shape[1] // 700))
+    bw, w = _binary(gray), img.shape[1]
+    gap, near = max(3, w // 700), max(1, w // 1200)
+    found = []
+    for lines in (ys, _cluster(ys + broken_lines(bw.T.copy(), w // 60, near), gap)):
+        try:
+            found.append((*batter_rows(lines), lines))
+        except GridError as e:
+            error = e
+    if not found:
+        raise error
+    header, rows, ys = max(found, key=lambda f: len(f[1]))
+    y0, y1 = rows[0][0], rows[-1][1]
+    joined = _cluster(xs + broken_lines(bw[y0:y1], max(9, (y1 - y0) // 40), near), gap)
     found = []
     for lines in (xs, joined):
         try:
@@ -249,6 +278,7 @@ def detect(path):
     if not found:
         raise GridError("이닝 열을 찾지 못했습니다")
     cols, strip = max(found, key=lambda f: len(f[0]))  # 같으면 끊기지 않은 선으로 찾은 쪽
+    header, rows = split_header(gray, cols, strip, header, rows, ys)
     return Grid(img, cols, header, rows, strip)
 
 
@@ -290,9 +320,10 @@ def _ink(grid, i):
     out = []
     for y0, y1 in grid.rows:
         h = y1 - y0
-        hsv = cv2.cvtColor(grid.image[y0 + h // 5:y1 - h // 10, x0 + w // 3:x1 - w // 12], cv2.COLOR_BGR2HSV)
+        part = grid.image[y0 + h // 5:y1 - h // 10, x0 + w // 3:x1 - w // 12]
+        hsv = cv2.cvtColor(part, cv2.COLOR_BGR2HSV)
         blue = (hsv[..., 0] > 85) & (hsv[..., 0] < 130) & (hsv[..., 1] > 50)
-        out.append(float(((hsv[..., 2] < 185) & ~blue).mean()))
+        out.append(float(((hsv[..., 2] < 0.75 * np.percentile(hsv[..., 2], 80)) & ~blue).mean()))
     return out
 
 
