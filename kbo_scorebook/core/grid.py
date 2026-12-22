@@ -57,7 +57,55 @@ def load(path):
         h, w = img.shape[:2]
         m = cv2.getRotationMatrix2D((w / 2, h / 2), a, 1.0)
         img = cv2.warpAffine(img, m, (w, h), borderMode=cv2.BORDER_REPLICATE)
-    return img
+    return flatten(img)
+
+
+def _slopes(mask, vertical, min_len):
+    """긴 선마다 (위치, 기울기). 세로선이면 dx/dy, 가로선이면 dy/dx."""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(mask)
+    out = []
+    for i in range(1, n):
+        x, y, w, h = st[i][:4]
+        if (h if vertical else w) < min_len or (w if vertical else h) > 0.1 * min_len:
+            continue
+        yy, xx = np.nonzero(lab[y:y + h, x:x + w] == i)
+        a, b = (yy, xx) if vertical else (xx, yy)
+        out.append(((x + w / 2) if vertical else (y + h / 2), float(np.polyfit(a, b, 1)[0])))
+    return np.array(out)
+
+
+def _slope_at(found):
+    """위치에 따라 고르게 변하는 기울기(원근)를 튀는 값에 끌려가지 않게 맞춘다."""
+    keep = np.ones(len(found), bool)
+    for _ in range(4):
+        c = np.polyfit(found[keep, 0], found[keep, 1], 1)
+        err = np.abs(np.polyval(c, found[:, 0]) - found[:, 1])
+        keep = err <= max(0.0006, 2.5 * float(np.median(err)))
+        if keep.sum() < 4:
+            break
+    return lambda v: float(np.polyval(c, v))
+
+
+def flatten(img, least=0.0012):
+    """비스듬히 찍힌 표를 직사각형으로 편다. 휘어진 정도가 너비의 least보다 작으면 그대로 둔다."""
+    h, w = img.shape[:2]
+    bw = _binary(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    kv, kh = ((1, h // 40), (w // 40, 1))
+    v = _slopes(cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, kv)), True, 0.15 * h)
+    z = _slopes(cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, kh)), False, 0.15 * w)
+    if len(v) < 6 or len(z) < 6:
+        return img
+    fv, fz = _slope_at(v), _slope_at(z)
+    # 기준점(가운데)에서 네 변을 따라간 교점이 원래의 네 모서리
+    quad = []
+    for x, y in ((0, 0), (w, 0), (w, h), (0, h)):
+        a, b = fz(y), fv(x)  # y' = y + a(x' - w/2), x' = x + b(y' - h/2)
+        yy = (y + a * (x - b * h / 2 - w / 2)) / (1 - a * b)
+        quad.append((x + b * (yy - h / 2), yy))
+    quad, rect = np.float32(quad), np.float32([(0, 0), (w, 0), (w, h), (0, h)])
+    if not least * w < np.abs(quad - rect).max() < 0.1 * w:
+        return img
+    return cv2.warpPerspective(img, cv2.getPerspectiveTransform(quad, rect), (w, h), borderMode=cv2.BORDER_REPLICATE)
 
 
 def _cluster(vals, gap):
@@ -86,6 +134,28 @@ def line_positions(gray):
     return _cluster(xs, gap), _cluster(ys, gap)
 
 
+def broken_lines(gray, y0, y1, least=0.45):
+    """y0~y1 구간의 세로선. 글씨에 끊긴 조각의 길이를 합쳐서 본다."""
+    h, w = gray.shape
+    band = _binary(gray)[y0:y1]
+    run = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(9, (y1 - y0) // 40)))
+    mask = cv2.morphologyEx(band, cv2.MORPH_OPEN, run)
+    r = max(1, w // 1200)  # 조금 기운 선은 옆 픽셀로 이어진다
+    cover = (cv2.dilate(mask, np.ones((1, 2 * r + 1), np.uint8)) > 0).mean(axis=0)
+    out, x = [], 0
+    while x < w:
+        if cover[x] < least:
+            x += 1
+            continue
+        e = x
+        while e < w and cover[e] >= least:
+            e += 1
+        if e - x <= w // 200:  # 넓은 얼룩은 선이 아니다
+            out.append((x + e - 1) // 2)
+        x = e
+    return out
+
+
 def inning_columns(xs, tol=0.04):
     """(좁은 볼카운트란 + 넓은 타석칸)이 같은 간격으로 반복되는 구간을 찾는다."""
     starts = []
@@ -107,7 +177,34 @@ def inning_columns(xs, tol=0.04):
                 best, width = run, pitch
     if len(best) < 3:
         raise GridError("이닝 열을 찾지 못했습니다")
-    return [(s, s + width) for s in best]
+    return _extend([(s, s + width) for s in best], xs)
+
+
+def _extend(cols, xs, tol=0.03):
+    """가는 볼카운트선이 안 잡힌 끝쪽 열을 굵은 경계선의 간격으로 이어 붙인다.
+    경계선이 글씨에 끊겨 빠졌으면 볼카운트선이 보일 때만 두 열까지 건너뛴다.
+    사이에 다른 세로선이 있으면(이름란, 성적란) 이닝 열이 아니므로 멈춘다."""
+    pitch = (cols[-1][0] - cols[0][0]) / (len(cols) - 1)
+
+    def step(edge, side):
+        for k in (1, 2, 3):
+            hit = [x for x in xs if abs(x - edge - side * k * pitch) <= tol * pitch * k]
+            if not hit:
+                continue
+            a, b = sorted((edge, min(hit, key=lambda x: abs(x - edge - side * k * pitch))))
+            w = (b - a) / k
+            at = [divmod((x - a) / w, 1) for x in xs if a + 0.05 * w < x < b - 0.05 * w]
+            strips = {int(n) for n, f in at if 0.12 <= f <= 0.35}
+            if any(0.05 < f < 0.95 and not 0.12 <= f <= 0.35 for _, f in at) or len(strips) < k - 1:
+                return []
+            return [(round(a + w * n), round(a + w * (n + 1))) for n in range(k)]
+        return []
+
+    while new := step(cols[0][0], -1):
+        cols = new + cols
+    while new := step(cols[-1][1], 1):
+        cols = cols + new
+    return cols
 
 
 def strip_ratio(xs, cols):
@@ -138,10 +235,21 @@ def batter_rows(ys, tol=0.04):
 
 def detect(path):
     img = load(path)
-    xs, ys = line_positions(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    xs, ys = line_positions(gray)
     header, rows = batter_rows(ys)
-    cols = inning_columns(xs)
-    return Grid(img, cols, header, rows, strip_ratio(xs, cols))
+    joined = _cluster(xs + broken_lines(gray, rows[0][0], rows[-1][1]), max(3, img.shape[1] // 700))
+    found = []
+    for lines in (xs, joined):
+        try:
+            cols = inning_columns(lines)
+            found.append((cols, strip_ratio(lines, cols)))
+        except GridError:
+            pass
+    if not found:
+        raise GridError("이닝 열을 찾지 못했습니다")
+    cols, strip = max(found, key=lambda f: len(f[0]))  # 같으면 끊기지 않은 선으로 찾은 쪽
+    return Grid(img, cols, header, rows, strip)
 
 
 def _png(img):

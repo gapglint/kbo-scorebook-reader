@@ -1,0 +1,31 @@
+{
+ "base": null,
+ "synthetic": 60000,
+ "epochs": 5,
+ "seed": 1,
+ "real_sheets": 0,
+ "real_cells": 0,
+ "synthetic_accuracy": {
+  "center": 0.998,
+  "result": 0.9978,
+  "second": 0.998,
+  "third": 0.9992,
+  "home": 0.9992,
+  "second_by": 0.9849,
+  "third_by": 0.9878,
+  "home_by": 0.9845
+ },
+ "real_test": {
+  "note": "학습에 쓰지 않은 실제 기록지. 단, 생성기를 이 기록지를 보며 고쳤다",
+  "2023년 2장(75칸)": {
+   "result": 67,
+   "center": 70,
+   "rbi": 66,
+   "all": 56
+  },
+  "2007년 1장(32칸)": {
+   "result": 32,
+   "center": 31
+  }
+ }
+}

@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from kbo_scorebook import game, grid
+from kbo_scorebook.core import game, grid
 from tests import truth
 
 

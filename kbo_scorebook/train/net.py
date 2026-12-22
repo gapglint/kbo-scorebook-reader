@@ -1,0 +1,54 @@
+"""칸 하나를 읽는 작은 CNN. 공통 특징을 뽑고 사분면별로 나눠 읽는다."""
+import numpy as np
+import torch
+from torch import nn
+
+from ..core.labels import BASES, BY, CENTER, HOW, RESULT
+
+HEADS = ("center", "result", *BASES, *(b + "_by" for b in BASES))
+
+
+def _block(a, b):
+    return nn.Sequential(nn.Conv2d(a, b, 3, 2, 1, bias=False), nn.BatchNorm2d(b), nn.ReLU(True),
+                         nn.Conv2d(b, b, 3, 1, 1, bias=False), nn.BatchNorm2d(b), nn.ReLU(True))
+
+
+class CellNet(nn.Module):
+    def __init__(self, width=16):
+        super().__init__()
+        w = width
+        self.body = nn.Sequential(_block(2, w), _block(w, 2 * w), _block(2 * w, 4 * w), _block(4 * w, 6 * w))  # 8×8
+
+        def head(size, *outs):
+            return nn.ModuleList([nn.Sequential(nn.Flatten(), nn.Dropout(.2), nn.Linear(6 * w * size * size, 96), nn.ReLU(True)),
+                                  *(nn.Linear(96, n) for n in outs)])
+        self.center, self.result = head(6, len(CENTER)), head(5, len(RESULT))
+        self.moves = nn.ModuleList(head(5, len(HOW), len(BY)) for _ in BASES)
+
+    def forward(self, x):
+        f = self.body(x)
+        parts = {"second": f[:, :, :5, 3:], "third": f[:, :, :5, :5], "home": f[:, :, 3:, :5]}
+        c, r = self.center[0](f[:, :, 1:7, 1:7]), self.result[0](f[:, :, 3:, 3:])
+        how, by = [], []
+        for b, m in zip(BASES, self.moves):
+            z = m[0](parts[b])
+            how.append(m[1](z))
+            by.append(m[2](z))
+        return (self.center[1](c), self.result[1](r), *how, *by)
+
+
+def save_weights(net, path):
+    np.savez_compressed(path, **{k: v.cpu().numpy() for k, v in net.state_dict().items()})
+
+
+def load_weights(net, path):
+    with np.load(path, allow_pickle=False) as z:  # 파일을 여는 것만으로 코드가 실행되지 않는다
+        net.load_state_dict({k: torch.from_numpy(z[k]) for k in z.files})
+    return net
+
+
+def export_onnx(net, path):
+    from ..core.cells import SIZE
+    net.eval()
+    torch.onnx.export(net, (torch.zeros(1, 2, SIZE, SIZE),), str(path), input_names=["cells"], output_names=list(HEADS),
+                      dynamic_axes={n: {0: "n"} for n in ("cells", *HEADS)}, opset_version=17, dynamo=False)

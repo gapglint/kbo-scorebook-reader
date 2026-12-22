@@ -1,8 +1,8 @@
-"""판독 정확도 측정. python -m tests.score 이미지폴더 [모델 ...]  (API 호출, 응답은 캐시)"""
-import sys
-from concurrent.futures import ThreadPoolExecutor
+"""판독 정확도 측정. python -m tests.score 표본폴더 [--llm | --model 파일.onnx]"""
+import argparse
 
-from kbo_scorebook import game, grid, read, trace
+from kbo_scorebook.__main__ import read
+from kbo_scorebook.core import game, grid
 from tests import truth
 
 
@@ -25,21 +25,22 @@ def score(want, got):
 
 
 def main():
-    folder, models = sys.argv[1], sys.argv[2:] or [read.DEFAULT_MODEL]
-    grids = {s: grid.detect(f"{folder}/20230402-{s}.jpg") for s in "AB"}
-    jobs = [(m, s, i) for m in models for s in "AB" for i in grid.used_columns(grids[s])]
-    with ThreadPoolExecutor(12) as ex:
-        res = dict(zip(jobs, ex.map(lambda j: read.read_column(grid.column_pngs(grids[j[1]], j[2]), j[0]), jobs)))
-    for m in models:
-        for s in "AB":
-            got = trace.refine_all(grids[s], [(i, r) for (mm, ss, i), r in res.items() if (mm, ss) == (m, s)])
-            got = [(i + 1, r) for i, r in got]
-            n, hit, bad = score(truth.readings(s), got)
-            pas = game.assemble(got)
-            print(f"{m} {s}: 칸 {n} | 결과 {hit[0]} 가운데 {hit[1]} 타점 {hit[2]} 전부 {hit[3]} | 득점 {game.line_score(pas)}"
-                  f" | 검산 지적 {len(game.check(pas, got, truth.LINE[s]))}")
-            for b in bad:
-                print("   ", *b)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("folder")
+    ap.add_argument("--model")
+    ap.add_argument("--llm", nargs="?", const="default")
+    a = ap.parse_args()
+    total, hits = 0, [0] * 4
+    for s in "AB":
+        got = [(i + 1, r) for i, r in read(grid.detect(f"{a.folder}/20230402-{s}.jpg"), a.model, a.llm)]
+        n, hit, bad = score(truth.readings(s), got)
+        total, hits = total + n, [x + y for x, y in zip(hits, hit)]
+        pas = game.assemble(got)
+        print(f"{s}: 칸 {n} | 결과 {hit[0]} 가운데 {hit[1]} 타점 {hit[2]} 전부 {hit[3]} | 득점 {game.line_score(pas)}"
+              f" (정답 {truth.LINE[s]}) | 검산 지적 {len(game.check(pas, got, truth.LINE[s]))}")
+        for b in bad:
+            print("   ", *b)
+    print(f"합계 {total}칸: 결과 {hits[0]}, 가운데 {hits[1]}, 타점 {hits[2]}, 전부 {hits[3]}")
 
 
 if __name__ == "__main__":

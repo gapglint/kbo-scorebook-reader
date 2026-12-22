@@ -3,8 +3,8 @@ import unittest
 import cv2
 import numpy as np
 
-from kbo_scorebook import trace
-from kbo_scorebook.grid import Grid
+from kbo_scorebook.core import trace
+from kbo_scorebook.core.grid import Grid
 
 RIGHT, TOP, LEFT = (190, 97), (100, 6), (8, 97)
 
