@@ -48,6 +48,7 @@ def main():
     net, total, t0, losses = text_net.TextNet(), a.cells // BATCH, time.time(), []
     if a.base:
         N.load_weights(net, a.base + ".npz")
+    net.to(memory_format=torch.channels_last)
     opt = torch.optim.AdamW(net.parameters(), a.lr, weight_decay=.01)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=total, pct_start=.1)
     ema = AveragedModel(net, multi_avg_fn=N.average, use_buffers=True)
@@ -59,7 +60,7 @@ def main():
                 sent += 1
             x, words = queue.pop(0).result()
             y = [T.encode(s) for s in words]
-            z = net(torch.from_numpy(x)[:, None].float() / 255 * float(np.random.uniform(.8, 1.1)))
+            z = net((torch.from_numpy(x)[:, None].float() / 255 * float(np.random.uniform(.8, 1.1))).to(memory_format=torch.channels_last))
             loss = F.ctc_loss(z.log_softmax(2).transpose(0, 1), torch.tensor([c for s in y for c in s]),
                               torch.full((len(y),), z.shape[1]), torch.tensor([len(s) for s in y]), zero_infinity=True)
             opt.zero_grad(set_to_none=True)

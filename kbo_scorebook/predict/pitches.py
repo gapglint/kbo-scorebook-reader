@@ -8,8 +8,8 @@ import onnxruntime
 from ..core import pitches as P
 
 BASE_MODEL = Path(__file__).parents[1] / "models" / "pitches.onnx"
-LOW = 0.06    # 이보다 흐린 봉우리는 보지 않는다
-SURE = 0.7
+LOW = 0.18    # 이보다 흐린 봉우리는 보지 않는다
+MARGIN = 1.0  # 두 번째로 그럴듯한 판독보다 이만큼(로그 확률) 앞서지 않으면 확인하도록 표시한다
 SHIFTS = ((0, 0), (0, -4), (0, 4), (-4, 0), (4, 0))
 EVENTS = ("P1", "P2", "P3", "C")  # 투구가 아닌 표시
 STRIKES, BALLS = ("S", "W", "BW"), ("B", "V")
@@ -102,27 +102,31 @@ def _fits(state, last, result):
 
 def decode(found, result=None):
     """봉우리들 가운데 확률과 볼카운트 규칙을 함께 따져 가장 그럴듯한 투구 순서를 고른다."""
-    beam = {((0, 0, None), None): (0.0, [])}
+    if result is None:  # 타석이 아닌 칸은 대부분 비어 있으므로 또렷한 것만 읽는다
+        found = [o for o in found if o[0].max() > .5]
+    beam = {((0, 0, None), None): [(0.0, [])]}
     for o in found:
-        kinds, best = o[0], {}
+        kinds, new = o[0], {}
         options = [(None, np.log(max(1e-3, 1 - kinds.sum())))]
         options += [(P.NAMES[i], np.log(kinds[i])) for i in np.argsort(-kinds)[:4] if kinds[i] > .02]
-        for (state, last), (score, seq) in beam.items():
+        for (state, last), paths in beam.items():
             for k, w in options:
                 if k is None:
-                    key, v = (state, last), (score + w, seq)
+                    key = (state, last)
                 else:
-                    new, broken = _step(state, k)
-                    key, v = (new, k if k not in EVENTS else last), (score + w + (BREAK if broken else 0), seq + [(k, o)])
-                if key not in best or best[key][0] < v[0]:
-                    best[key] = v
-        beam = best
-    (state, last), (_, seq) = max(beam.items(), key=lambda q: q[1][0] + (0 if _fits(*q[0], result) else BREAK))
+                    after, broken = _step(state, k)
+                    key, w = (after, k if k not in EVENTS else last), w + (BREAK if broken else 0)
+                new.setdefault(key, []).extend((v + w, seq if k is None else seq + [(k, o)]) for v, seq in paths)
+        beam = {k: sorted(v, key=lambda q: -q[0])[:3] for k, v in new.items()}
+    ends = sorted(((v + (0 if _fits(*key, result) else BREAK), key, seq) for key, paths in beam.items() for v, seq in paths),
+                  key=lambda q: -q[0])
+    best, (state, last), seq = ends[0]
+    names = [k for k, _ in seq]
+    margin = best - max((v for v, _, q in ends[1:] if [k for k, _ in q] != names), default=-np.inf)
     out = [{"kind": k, "running": o[1] > .5, "at": [o[3], o[4]],
-            "sure": bool(o[0][P.NAMES.index(k)] >= SURE and abs(o[1] - .5) > .2)} for k, o in seq]
-    dropped = any(o[0].max() > .4 and all(o is not q[1] for q in seq) for o in found)
-    ok = _fits(state, last, result) and not any(_broken(seq)) and not dropped
-    return {"pitches": out, "count": sum(p["kind"] in P.PITCHES for p in out),
+            "sure": bool(o[0][P.NAMES.index(k)] >= .5 * o[0].sum() and abs(o[1] - .5) > .1)} for k, o in seq]
+    ok = _fits(state, last, result) and not any(_broken(seq)) and margin > MARGIN
+    return {"pitches": out, "count": sum(p["kind"] in P.PITCHES for p in out), "margin": round(float(min(margin, 99)), 2),
             "unsure": not ok or not all(p["sure"] for p in out)}
 
 

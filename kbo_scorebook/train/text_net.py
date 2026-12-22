@@ -5,16 +5,16 @@ from torch import nn
 from ..core.text import HEIGHT, VOCAB, WIDTH
 
 
-def _c(a, b, pool):
-    return nn.Sequential(nn.Conv2d(a, b, 3, 1, 1, bias=False), nn.BatchNorm2d(b), nn.ReLU(True), nn.MaxPool2d(pool))
+def _c(a, b, stride):
+    return nn.Sequential(nn.Conv2d(a, b, 3, stride, 1, bias=False), nn.BatchNorm2d(b), nn.ReLU(True))
 
 
 class TextNet(nn.Module):
-    def __init__(self, w=24, hidden=128):
+    def __init__(self, w=16, hidden=128):
         super().__init__()
-        self.body = nn.Sequential(_c(1, w, 2), _c(w, 2 * w, 2), _c(2 * w, 4 * w, (2, 1)), _c(4 * w, 5 * w, 1),
-                                  _c(5 * w, 6 * w, (2, 1)), nn.Dropout(.1))
-        self.rnn = nn.GRU(6 * w * 3, hidden, 2, bidirectional=True, batch_first=True, dropout=.1)
+        self.body = nn.Sequential(_c(1, w, 2), _c(w, w, 1), _c(w, 2 * w, 2), _c(2 * w, 2 * w, 1), _c(2 * w, 4 * w, (2, 1)),
+                                  _c(4 * w, 4 * w, 1), _c(4 * w, 6 * w, (2, 1)), _c(6 * w, 6 * w, 1), nn.Dropout(.1))
+        self.rnn = nn.GRU(6 * w * 3, hidden, 1, bidirectional=True, batch_first=True)
         self.out = nn.Linear(2 * hidden, len(VOCAB))
 
     def forward(self, x):
