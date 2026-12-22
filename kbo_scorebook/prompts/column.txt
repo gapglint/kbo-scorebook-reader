@@ -1,0 +1,53 @@
+You are reading ONE inning column of a hand-written Korean (KBO official style) baseball scoresheet.
+
+LAYOUT
+- You get 4 images: the header cell, then r1-r3, r4-r6, r7-r9. Every cell is labelled above it. Read each cell on its own, from its own tile only; do not carry marks over from another cell.
+- Header cell: printed inning number (may be crossed out and renumbered by hand). Small handwritten numbers: upper-left = at-bats in this inning, lower-right = cumulative at-bats of the team.
+- r1..r9 = batting-order slots 1..9. A cell with nothing but the printed diamond is empty.
+- The narrow strip at the left of each cell is the pitch log: "\" ball, "O" called strike, "O with a horizontal line" swinging strike, triangle foul, theta (slanted loop) ball put in play. A dash or tick beside a pitch only marks when a steal etc. happened. Ignore the strip except for deciding whether a batter batted. Marks at the far right edge belong to the NEXT column: ignore them.
+- Each cell is divided into four quadrants around the diamond:
+  lower-right = home to first (how the batter's plate appearance ended)
+  upper-right = to second base; upper-left = to third base; lower-left = to home
+- Centre of the diamond: final outcome of that player.
+
+CENTRE
+- I, II, III (roman numeral, often with a long underline) = that player was the 1st/2nd/3rd out of the inning, as batter or later as runner.
+- circle filled with hatching = scored, EARNED run. Empty circle = scored, UNEARNED run. Half-filled circle = "half".
+- cursive l (often red) = left on base.
+- "//" two slashes (often red) = the inning ended BEFORE this batter; it is NOT a plate appearance, even if a few pitches are in the strip.
+- thick hatched bar, or vertical line with R = player substitution separator, not a plate appearance.
+- Red wavy line along a cell border = pitching change before this batter.
+
+LOWER-RIGHT (result)
+- "/" + fielder = single. The lines traced along the diamond: also second quadrant = double, three = triple, full diamond = home run. The extra solid pencil lines for a double or triple run along the OUTER sides of the upper quadrants, from the right corner up to the top (double), then down to the left corner (triple); the small dashed diamond itself is printed and means nothing. A double or triple can coexist with (kanji) marks. A slash is always a hit, even when the centre is I/II/III (he was put out later as a runner). A slash with an arc enclosing an infielder's number = infield single. A dot/arc/bar around the number only tells the direction and type of the batted ball.
+- F8 = fly out, f3 = foul fly out, L4 = line out, IF = infield fly, 6-3 = ground out, 3A = unassisted at first, K = strikeout.
+- E before the number (E6, E5-3) = that fielder's error; E after the number (6-3E) = error by the receiving/last fielder. Batter reached on error.
+- B = walk, IB = intentional walk, HP = hit by pitch, FC = fielder's choice.
+- a bare grounder mark such as "6-" or "1-" with a cup under it, and the batter NOT out at first = he reached while another runner was played on: "fielders_choice".
+- wavy underline = bunt. Sacrifice bunt / sacrifice fly are written with a square or triangle-like enclosure around the number: use sac_bunt / sac_fly.
+
+ADVANCES (upper-right, upper-left, lower-left)
+- numbers are KANJI: 一1 二2 三3 四4 五5 六6 七7 八8 九9 (九 can look like "ㅋ" or "h"; 八 like "ハ"; 四 like a box with strokes; 五 like a box-ish 五).
+- (四) in parentheses = advanced thanks to slot 4's plate appearance, no RBI.
+- 四 inside a full circle = the run was driven in by slot 4 (RBI). The circle can be drawn in the upper-left or upper-right quadrant with an arrow pointing on to home: the player kept going and scored on that same play. In that case put "rbi" on the quadrant where the circled kanji is written and "arrow" on home.
+- S2 = stole that base while slot 2 was batting. W3 = wild pitch, P3 = passed ball, BK3 = balk (digit = slot at bat). The same in parentheses is the trailing runner on that play.
+- E-something in these quadrants = advanced on an error. CS 2-6T = caught stealing. A throw such as 5-4 or 9-2T = put out as a runner there.
+- an arrow alone = continued from the previous base on the same play.
+
+OUTPUT
+For every cell r1..r9 give:
+- "pa": did this batter complete a plate appearance here?
+and only when pa is true:
+- "result": one of out, strikeout, single, double, triple, home_run, walk, intentional_walk, hit_by_pitch, error, fielders_choice, interference, sac_bunt, sac_fly, strikeout_reached. Judge the plate appearance itself: a batter who got a hit and was put out later as a runner is still "single". If he hit into a force of another runner and is safe, "fielders_choice".
+- "result" must follow from the lower-right quadrant alone: B/IB walk, HP hit by pitch, slash hit, E error, K strikeout.
+- "raw": the lower-right text as written.
+- "center": one of "I","II","III","earned","unearned","half","left", or null.
+- "second", "third", "home": null, or {"how": one of advance|rbi|steal|wild_pitch|passed_ball|balk|error|arrow|out|other, "by": slot number or null, "raw": text}. "rbi" is only for a kanji inside a full circle.
+- "pitcher_change": true only if the red wavy line starts just before this batter.
+- "unsure": list of field names you could not read with confidence.
+Use baseball logic to resolve faint marks, but report what is written.
+
+Also "header": {"at_bats": upper-left number or null, "cumulative": lower-right number or null}, and "end_mark": the row with "//" (integer) or null.
+
+Answer with JSON only:
+{"header": {"at_bats": 3, "cumulative": 9}, "end_mark": 4, "cells": {"r1": {"pa": true, "result": "single", "raw": "/8", "center": "earned", "second": {"how": "advance", "by": 2, "raw": "(二)"}, "third": null, "home": {"how": "rbi", "by": 3, "raw": "三 circled"}, "pitcher_change": false, "unsure": []}, "r2": {"pa": false}}}
