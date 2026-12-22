@@ -86,13 +86,78 @@ def _join(k):
     return out
 
 
+SURNAMES = dict(zip("김이박최정강조윤장임한오서신권황안송류전홍고문양손배백허유남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용",
+                    np.log([21, 15, 8.4, 4.7, 4.4, 2.3, 2.1, 2.1, 2, 1.7, 1.5, 1.5, 1.5, 1.5, 1.5, 1.4, 1.4, 1.3, 1.3, 1.1, 1.1, 1] + [.5] * 25 + [.15] * 60)))
+GIVEN = ("민준서예도윤시우주원하지호후현건진선영수성재혁태규상동훈철기용석종찬승범정환경균근광국권남대덕두명문배병봉빈산삼섭세소순식신안양언"
+         "연열오완욱웅은의인일임장제조중창천청충택필학한해형홍화효휘희강걸겸관구길나라람래로룡률린마모무미백별보복솔슬아엘여온운유율을음이찬초헌혁흠")
+
+
+def _more(logp, front, code):
+    """앞 글자들까지 읽은 상태(시간별 빈칸/글자로 끝날 로그 확률과 마지막 번호)에 글자 번호 하나씩을 덧붙인다."""
+    b, n, last = front
+    both, t, k = np.logaddexp(b, n), logp.shape[0], len(code)
+    nb, nn = np.full((k, t), -np.inf), np.full((k, t), -np.inf)
+    before = np.where((last == code)[:, None], b, both)
+    first = last < 0                       # 아직 아무 글자도 없을 때
+    for i in range(t):
+        come = np.where(first, 0.0 if i == 0 else before[:, i - 1], before[:, i - 1] if i else -np.inf)
+        nn[:, i] = np.logaddexp(come, nn[:, i - 1] if i else -np.inf) + logp[i, code]
+        nb[:, i] = np.logaddexp(nb[:, i - 1], nn[:, i - 1]) + logp[i, 0] if i else -np.inf
+    return nb, nn, code
+
+
+def _syllables(logp, front, chars):
+    """front의 모든 앞부분에 chars의 모든 글자를 붙인다. (앞부분 번호, 글자 번호) 순서"""
+    m = len(front[2])
+    codes = [T.encode(c) for c in chars]
+    a = np.repeat(np.arange(m), len(chars))
+    now = tuple(q[a] for q in front)
+    for j in range(2):
+        now = _more(logp, now, np.tile([c[j] for c in codes], m))
+    tail = np.tile([c[2] if len(c) > 2 else -1 for c in codes], m)
+    w = np.nonzero(tail >= 0)[0]
+    if len(w):
+        b, n, last = (q.copy() for q in now)
+        b[w], n[w], last[w] = _more(logp, tuple(q[w] for q in now), tail[w])
+        now = b, n, last
+    return now
+
+
+def _korean(logp):
+    """흔한 성과 이름 글자로 된 세 글자(드물게 두 글자) 이름을 모두 견줘 [(이름, 로그 확률)]"""
+    t = len(logp)
+    front = np.cumsum(logp[:, 0])[None], np.full((1, t), -np.inf), np.array([-1])
+    words, prior, out = [""], np.zeros(1), []
+    given = "".join(dict.fromkeys(GIVEN))
+    rate = -np.log(len(given)) - np.arange(len(given)) / len(given)
+    for i, keep in enumerate((14, 60, 30)):
+        chars = "".join(SURNAMES) if i == 0 else given
+        front = _syllables(logp, front, chars)
+        prior = np.repeat(prior, len(chars)) + np.tile(np.array(list(SURNAMES.values())) - np.log(120) if i == 0 else rate, len(words))
+        words = [w + c for w in words for c in chars]
+        if i:
+            end = np.logaddexp(front[0][:, -1], front[1][:, -1]) + prior + np.log(.05 if i == 1 else .95)
+            out += [(words[q], float(end[q])) for q in np.argsort(-end)[:12]]
+        rest = np.r_[np.cumsum(logp.max(1)[::-1])[::-1][1:], 0]  # 남은 부분을 가장 잘 읽었을 때
+        best = (np.logaddexp(front[0], front[1]) + rest).max(1) + prior
+        o = np.argsort(-best)[:keep]
+        front, prior, words = tuple(q[o] for q in front), prior[o], [words[q] for q in o]
+    return out
+
+
 def name(logp, roster=()):
     """(이름, 확신 0~1, 다른 후보들). 명단의 이름은 자유롭게 읽은 것과 견줘 너무 다르면 쓰지 않는다."""
     free = _beam(logp, _name_next, lambda k: not k or _KIND[k[-1]] != "초")
     free = [(_join(k), v) for k, v in free]
+    if free and free[0][0]:
+        # 흔한 이름의 모습이면 그쪽을, 외국인 이름처럼 다르면 자유롭게 읽은 것을 쓴다
+        best = {n: v - 20 if n else v - 4 for n, v in free}
+        for n, v in _korean(logp):
+            best[n] = max(v, best.get(n, -np.inf))
+        free = sorted(best.items(), key=lambda q: -q[1])
     if roster:
         scored = sorted(((n, likelihood(logp, T.encode(n))) for n in roster if T.encode(n)), key=lambda q: -q[1])
-        if scored and free and scored[0][1] > free[0][1] - 14:
+        if scored and free and scored[0][1] > max(likelihood(logp, T.encode(n)) for n, _ in free[:3]) - 14:
             free = scored
     if not free or not free[0][0]:
         return "", 1.0, []

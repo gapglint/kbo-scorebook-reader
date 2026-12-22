@@ -25,9 +25,13 @@ class TextTest(unittest.TestCase):
             self.assertEqual(text.name(picture(s))[0], s)
         self.assertIsNone(T.encode("金"))
 
+    def test_common_names_win_over_odd_syllables(self):
+        p = picture("김민준", doubts=[(5, T.CODE["중ㅠ"], .7)])
+        self.assertEqual(text.name(p)[0], "김민준")
+
     def test_roster_settles_a_doubtful_name(self):
-        p = picture("홍길동", doubts=[(6, T.CODE["초ㄹ"], .6)])
-        self.assertEqual(text.name(p)[0], "홍길롱")
+        p = picture("홍길동", doubts=[(6, T.CODE["초ㅈ"], .8)])
+        self.assertEqual(text.name(p)[0], "홍길종")
         self.assertEqual(text.name(p, ("김철수", "홍길동"))[0], "홍길동")
 
     def test_name_outside_the_roster_is_not_forced(self):
@@ -46,6 +50,21 @@ class TableTest(unittest.TestCase):
         self.assertEqual((value["ab"], ok), (12, True))
         cand["bb"] = one(4)
         self.assertFalse(pitcher_table._settle(cand)[1])
+
+    def test_impossible_values_are_passed_over(self):
+        one = lambda a: [(a, np.log(.99))]
+        two = lambda a, b: [(a, np.log(.6)), (b, np.log(.4))]
+        cand = {"batters": two(4, 8), "ab": two(3, 7), "sh": one(0), "sf": one(0), "bb": one(1), "hbp": one(0), "hits": one(4),
+                "r": two(9, 4), "er": one(3), "pitches": two(3, 27)}
+        value, ok = pitcher_table._settle(cand)
+        self.assertEqual([value[k] for k in ("batters", "ab", "hits", "r", "er", "pitches")], [8, 7, 4, 4, 3, 27])
+
+    def test_counted_pitches_choose_between_doubtful_readings(self):
+        row = lambda unsure: [{"pitches": 45, "other_pitches": [(45, -.7), (85, -1.9), (90, -5.5)], "unsure": unsure}]
+        for unsure, counted, want in ((["pitches"], 89, 85), ([], 89, 45), (["pitches"], 60, 45)):
+            table = row(unsure)
+            pitcher_table.choose_pitches(table, [{"pitches": counted}])
+            self.assertEqual((table[0]["pitches"], table[0]["unsure"]), (want, unsure))
 
     def test_check_reports_differences(self):
         table = [{"name": "가나다", "pitches": 85, "batters": 22}]

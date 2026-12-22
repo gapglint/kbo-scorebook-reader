@@ -4,9 +4,18 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from ..core import text as T
-from .synth import G
+from . import jamo
+from .synth import G as _G
 
 K = 2
+# 표에서는 숫자를 더 흘려 쓴다. 8은 고리 하나와 긴 꼬리(f 모양), 4와 7은 꼬리가 길다
+G = {**_G,
+     "8": _G["8"] + [[[(.8, .2), (.6, .0), (.35, .1), (.4, .35), (.55, .6), (.5, .95), (.3, 1.05), (.25, .85), (.5, .6), (.75, .45)]],
+                     [[(.75, .25), (.7, .0), (.4, .05), (.45, .4), (.5, .7), (.35, 1.05), (.2, .9), (.4, .6), (.85, .4)]],
+                     [[(.7, .3), (.85, .1), (.6, .0), (.45, .2), (.5, .6), (.45, 1.1)], [(.2, .5), (.75, .42)]],
+                     [[(.2, .25), (.3, .7), (.6, .95), (.75, .7), (.45, .45), (.5, .1), (.85, .0), (.8, .3), (.3, .6)]]],
+     "4": _G["4"] + [[[(.45, 0), (.05, .55), (.95, .5)], [(.75, .1), (.45, 1.3)]], [[(.3, .1), (.1, .55), (.6, .6), (1, .5)], [(.95, -.05), (.45, 1.2)]]],
+     "7": _G["7"] + [[[(.05, .3), (.2, .1), (.9, .05), (.6, .6), (.4, 1.4)]], [[(.1, .35), (.15, .05), (.35, .15), (.9, .0), (.45, 1.25)]]]}
 SURNAMES = ("김이박최정강조윤장임한오서신권황안송류전홍고문양손배조백허유남심노정하곽성차주우구신임나전민유진지엄채원천방공강현함변염양"
             "변여추노도소신석선설마길주연방위표명기반왕금옥육인맹제모장남탁국여진어은편구용")
 GIVEN = ("민준서예도윤시우주원하지호후현건진선우영수성재혁태규상동훈철기용석종호찬승범정환경균근광국권남대덕두명문배병봉빈산삼섭세소순식신안양언"
@@ -114,8 +123,9 @@ def sample(r, fonts):
     s = "" if r.random() < .06 else name(r) if words else number(r)
     cell = r.uniform(.75, 1) * W if words else r.uniform(.2, .45) * W   # 칸 너비
     if words and s:
+        by_stroke = jamo.style(r) if r.random() < .6 else None
         f = fonts.hangul[r.integers(len(fonts.hangul))]
-        if not fonts.has(f, s):  # 이 글꼴에 없는 드문 글자
+        if not by_stroke and not fonts.has(f, s):  # 이 글꼴에 없는 드문 글자
             s = "".join(r.choice(list(GIVEN), len(s)))
         h = H * r.uniform(.42, .78)
         w = h * r.uniform(.65, 1.15)
@@ -128,6 +138,11 @@ def sample(r, fonts):
         x = r.uniform(.02 * W, max(.021 * W, cell - total)) + w / 2
         slope = r.normal(0, .02)
         for i, q in enumerate(s):
+            if by_stroke:
+                jamo.draw(c, q, x + r.normal(0, .05) * w, H * .5 + slope * (x - W / 2) + r.normal(0, .06) * h,
+                          w * r.uniform(.8, 1.12), h * r.uniform(.8, 1.12), pen, r, by_stroke)
+                x += w + gap
+                continue
             g = _glyph(f, q)
             k = max(w / g.shape[1], h / g.shape[0])
             if r.random() < .75:

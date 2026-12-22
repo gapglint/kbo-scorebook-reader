@@ -52,11 +52,12 @@ def print_table(g, rows, names):
     if not text.BASE_MODEL.exists():
         print("\n투수 기록표: 글자 모델이 아직 없습니다")
         return None
-    table = T.read_table(g, names)
+    table, counted = T.read_table(g, names), pitches.by_pitcher(rows)
     if table is None:
         print("\n투수 기록표를 찾지 못했습니다")
         return None
     print("\n투수 기록표 (? 는 확인할 값)")
+    T.choose_pitches(table, counted)
     for t in table:
         def show(k):
             return f"{t[k]}{'?' if k in t['unsure'] else ''}"
@@ -64,7 +65,7 @@ def print_table(g, rows, names):
         maybe = f" (또는 {', '.join(t['other_names'][:2])})" if "name" in t["unsure"] and t["other_names"] else ""
         print(f" {t['name'] or '(이름 모름)'}{'?' if 'name' in t['unsure'] else ''}{maybe}: 이닝 {show('ip')}{third}, "
               + ", ".join(f"{T.TITLES[k]} {show(k)}" for k in T.NUMBERS[2:] if k in t))
-    for i in T.check(table, pitches.by_pitcher(rows)):
+    for i in T.check(table, counted):
         print(" -", i)
     return table
 

@@ -5,6 +5,8 @@ from ..core import pitcher_table, text as T
 from . import text
 
 SURE = .8
+# 한 투수에게 드물게 생기는 기록은 하나 늘 때마다 이만큼(로그 확률) 덜 믿는다
+RARE = {"bk": 1.5, "ibb": 1.5, "sh": .8, "sf": .8, "hbp": .8, "wp": .8, "hr": .6}
 NUMBERS = ("ip", "third", *pitcher_table.FULL)
 TITLES = {"ip": "이닝", "third": "/3", "batters": "타자", "pitches": "투구수", "ab": "타수", "hits": "피안타", "hr": "피홈런",
           "sh": "희타", "sf": "희비", "bb": "4구", "ibb": "고의4구", "hbp": "사구", "so": "탈삼진", "wp": "폭투", "bk": "보크",
@@ -24,14 +26,14 @@ def _candidates(logp, key):
     for s, v in text.numbers(logp):
         n = _value(s)
         if n <= top:
-            best[n] = np.logaddexp(best.get(n, -np.inf), v)
+            best[n] = np.logaddexp(best.get(n, -np.inf), v - RARE.get(key, 0) * n)
     v = np.array(list(best.values()))
     v -= np.logaddexp.reduce(v)
     return sorted(zip(best, v), key=lambda q: -q[1])[:6]
 
 
-def _settle(cand):
-    """타자 = 타수 + 희타 + 희비 + 4구 + 사구 가 맞도록, 확률이 조금 낮은 후보까지 함께 고른다."""
+def _balance(cand):
+    """타자 = 타수 + 희타 + 희비 + 4구 + 사구 가 맞는 가장 그럴듯한 값과 점수"""
     keys = [k for k in ("ab", "sh", "sf", "bb", "hbp") if k in cand]
     sums = {0: (0.0, {})}
     for k in keys:
@@ -41,14 +43,36 @@ def _settle(cand):
                 if s + n not in new or new[s + n][0] < v + w:
                     new[s + n] = (v + w, {**pick, k: n})
         sums = new
-    free = {k: c[0][0] for k, c in cand.items()}
-    score = sum(cand[k][0][1] for k in keys) + cand["batters"][0][1]
     fits = [(sums[n][0] + w, {**sums[n][1], "batters": n}) for n, w in cand["batters"] if n in sums]
-    if fits:
-        v, pick = max(fits, key=lambda q: q[0])
-        if v > score - 5:
-            return {**free, **pick}, True
-    return free, False
+    return max(fits, key=lambda q: q[0]) if fits else (-np.inf, {})
+
+
+def _limit(cand, value):
+    """피안타 ≤ 타수, 실점 ≤ 타자처럼 더 클 수 없는 값을 지키는 후보를 고른다."""
+    out, score = {}, 0.0
+    for k, top in (("hits", "ab"), ("hr", "hits"), ("so", "ab"), ("ibb", "bb"), ("r", "batters"), ("er", "r")):
+        if k in cand and (top in value or top in out):
+            most = {**value, **out}[top]
+            n, w = next((q for q in cand[k] if q[0] <= most), (cand[k][0][0], -8.0))
+            out[k], score = n, score + w
+    if "pitches" in cand:
+        n, w = next((q for q in cand["pitches"] if q[0] >= value["batters"]), (cand["pitches"][0][0], -8.0))
+        out["pitches"], score = n, score + w
+    return score, out
+
+
+def _settle(cand):
+    """표 안의 계산과 한계가 맞도록, 확률이 조금 낮은 후보까지 함께 고른다. (값, 계산이 맞는지)"""
+    free = {k: c[0][0] for k, c in cand.items()}
+    base = sum(cand[k][0][1] for k in ("batters", "ab", "sh", "sf", "bb", "hbp") if k in cand)
+    options = [(base - 5, {k: free[k] for k in ("batters", "ab", "bb") if k in free}, False)]
+    for n in cand["batters"]:
+        for m in cand["ab"]:
+            v, pick = _balance({**cand, "batters": [n], "ab": [m]})
+            if pick:
+                options.append((v, pick, True))
+    best = max(((v + _limit(cand, pick)[0], pick, ok) for v, pick, ok in options), key=lambda q: q[0])
+    return {**free, **best[1], **_limit(cand, best[1])[1]}, best[2]
 
 
 def read_table(grid, roster=(), model=None):
@@ -62,15 +86,24 @@ def read_table(grid, roster=(), model=None):
         name, sure, others = text.name(logp["name"][i], roster)
         cand = {k: _candidates(logp[k][i], k) for k in NUMBERS if k in logp}
         value, balanced = _settle(cand)
-        if value["batters"] == 0 and value["pitches"] == 0:
-            continue  # 빈 줄. 이름만 적혔으면 아직 정리하지 않은 투수다
+        if sum(text.number(logp[k][i])[0] != "" for k in cand) < len(cand) / 3 or value["batters"] == value["pitches"] == 0:
+            continue  # 빈 줄. 윗줄 글씨의 꼬리만 내려왔거나 아직 정리하지 않은 투수다
         unsure = [k for k, c in cand.items() if value[k] != c[0][0] or np.exp(c[0][1]) < SURE]
         if not balanced:
             unsure.append("batters")
         if sure < SURE:
             unsure.append("name")
-        out.append({"name": name, "other_names": others, **value, "unsure": sorted(set(unsure))})
+        out.append({"name": name, "other_names": others, **value, "unsure": sorted(set(unsure)),
+                    "other_pitches": [(n, round(float(v), 2)) for n, v in cand["pitches"] if v > -6]})
     return out
+
+
+def choose_pitches(table, counted):
+    """흐릿하게 읽은 투구수는 모델의 확신과 칸에서 센 수와의 차이를 함께 따져 후보 가운데서 고른다. 확인 표시는 남긴다."""
+    if len(table) == len(counted):
+        for t, c in zip(table, counted):
+            if "pitches" in t["unsure"] and t["other_pitches"]:
+                t["pitches"] = max(t["other_pitches"], key=lambda q: q[1] - min(6, .4 * abs(q[0] - c["pitches"])))[0]
 
 
 def check(table, counted):

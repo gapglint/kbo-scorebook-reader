@@ -5,8 +5,8 @@
 import argparse
 import json
 
-from kbo_scorebook.core import grid
-from kbo_scorebook.predict import pitcher_table, text
+from kbo_scorebook.core import game, grid
+from kbo_scorebook.predict import model as cells, pitcher_table, pitches, text
 
 KEYS = {"ip": "ipWhole", "third": "ipThird", "batters": "batters", "pitches": "pitches", "ab": "ab", "hits": "hits", "hr": "hr",
         "sh": "sh", "sf": "sf", "bb": "bb", "ibb": "ibb", "hbp": "hbp", "so": "so", "wp": "wp", "bk": "bk", "r": "r", "er": "er"}
@@ -24,7 +24,9 @@ def main():
     names |= {"".join(p.get("name", "").split()) for t in truth for s in t.get("slots", []) for p in s["rows"]}
     names = tuple(n for n in names if n) if a.roster else ()
     for (path, _), t in zip(pairs, truth):
-        got = pitcher_table.read_table(grid.detect(path), names, model)
+        g = grid.detect(path)
+        got, readings = pitcher_table.read_table(g, names, model), cells.read_sheet(g)
+        pitcher_table.choose_pitches(got, pitches.by_pitcher(pitches.in_order(g, readings, game.assemble(readings))))
         n = hit = sure_wrong = name_hit = 0
         for g, w in zip(got, t["pitchers"]):
             want = "".join(w["name"].split())
