@@ -196,6 +196,7 @@ python -m kbo_scorebook 기록지.jpg --pitch-count 22,20,59 --pitchers 가:85,�
 KBO와 아마추어에서 쓰는 갑지(초)·을지(말) 빈 용지 16장(12·15이닝, 볼카운트란 9~18%, 납작한 칸 포함)에서 이닝 열과 타순 행을 모두 찾는다. 여기에 합성 기록을 써 넣고 휴대폰 촬영(원근·조명·흐림)을 흉내 낸 32장에서도 모두 찾았다. 실제 휴대폰 사진으로는 아직 시험하지 못했다. 다른 양식은 빈 용지 이미지로 바로 시험할 수 있다(용지 이미지는 저장소에 넣지 않는다).
 ```
 python -m kbo_scorebook.train.sheet 빈용지.png
+python -m kbo_scorebook.train.practice 연습/넣기/연습용-기록지.jpg --font 한글글꼴 --answer 연습/정답.txt  # 연습용 한 장
 ```
 
 ## 시험

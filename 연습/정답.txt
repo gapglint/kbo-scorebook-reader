@@ -1,0 +1,53 @@
+연습용 기록지의 정답. 실제 경기가 아니다. AI는 답을 쓰기 전에 열지 않는다.
+
+투수별 투구수
+  홍길동 92개, 상대한 타자 22명
+  김연습 55개, 상대한 타자 13명
+  박견본 31개, 상대한 타자 10명
+
+이닝 타순 | 투구 | 결과 | 가운데 | 2루 3루 홈 (-는 주자가 뛴 투구, C는 투수 교체)
+1회 1번 | B B F H | double | left | -, advance 4, -
+1회 2번 | S B F S | strikeout | I | -, -, -
+1회 3번 | B B B B | walk | left | advance 4, -, -
+1회 4번 | F S B F F H | single | left | -, -, -
+1회 5번 | B F B F S | strikeout | II | -, -, -
+1회 6번 | B S S B B S | strikeout | III | -, -, -
+2회 7번 | B F W B F F H | out | I | -, -, -
+2회 8번 | B B W H | single | left | steal 9, -, -
+2회 9번 | B- F F H | out | II | -, -, -
+2회 1번 | S S W | strikeout | III | -, -, -
+3회 2번 | W H | double | earned | -, advance 4, rbi 7
+3회 3번 | B S B S B B | walk | left | advance 4, advance 7, -
+3회 4번 | B B B B | walk | left | advance 7, -, -
+3회 5번 | H | out | I | -, -, -
+3회 6번 | W S B W | strikeout | II | -, -, -
+3회 7번 | B W B H | single | left | -, -, -
+3회 8번 | B B B W W F F S | strikeout | III | -, -, -
+4회 9번 | S F H | out | I | -, -, -
+4회 1번 | F B W B W | strikeout | II | -, -, -
+4회 2번 | W H | out | III | -, -, -
+5회 3번 | B B H | out | I | -, -, -
+5회 4번 | B B H | out | II | -, -, -
+5회 5번 | C F H | out | III | -, -, -
+6회 6번 | B B B W S B | walk | left | steal 7, -, -
+6회 7번 | F B S B- B W | strikeout | I | -, -, -
+6회 8번 | B B F B B | walk | left | -, -, -
+6회 9번 | S B F B B W | strikeout | II | -, -, -
+6회 1번 | H | out | III | -, -, -
+7회 2번 | B B B F B | walk | earned | steal 4, advance 5, rbi 7
+7회 3번 | B B H | out | I | -, -, -
+7회 4번 | B S- B B B | walk | left | advance 5, advance 7, -
+7회 5번 | B W F B H | single | left | advance 7, -, -
+7회 6번 | S B B H | out | II | -, -, -
+7회 7번 | B H | single | left | -, -, -
+7회 8번 | F F F F W | strikeout | III | -, -, -
+8회 9번 | C B H | out | I | -, -, -
+8회 1번 | B B F H | home_run | earned | -, -, -
+8회 2번 | H | double | earned | -, advance 3, rbi 5
+8회 3번 | S H | single | left | steal 5, advance 5, -
+8회 4번 | H | out | II | -, -, -
+8회 5번 | W S F F- H | single | left | steal 6, -, -
+8회 6번 | B F- B B W S | strikeout | III | -, -, -
+9회 7번 | F B B B F W | strikeout | I | -, -, -
+9회 8번 | H | out | II | -, -, -
+9회 9번 | B B H | out | III | -, -, -
