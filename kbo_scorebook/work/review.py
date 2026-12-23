@@ -95,7 +95,10 @@ def serve(games, settle, port=0, show=True):
 
         def log_message(self, *_):
             pass
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError:  # 다른 프로그램이 쓰는 번호
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     address = f"http://127.0.0.1:{server.server_port}/"
     print(f"검수 화면: {address}  (끝내려면 이 창에서 Ctrl+C)", flush=True)
     if show:

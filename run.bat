@@ -1,5 +1,5 @@
 @echo off
-rem run.bat --ai claude --review
+rem run.bat --review
 cd /d "%~dp0"
 chcp 65001 >nul
 set PYTHONUTF8=1
@@ -9,4 +9,4 @@ if not exist .venv\Scripts\python.exe (
 .venv\Scripts\python.exe -c "import cv2, onnxruntime" 2>nul || .venv\Scripts\python.exe -m pip install -q -r requirements.txt || goto end
 .venv\Scripts\python.exe -m kbo_scorebook.work %*
 :end
-pause
+if "%~1"=="" pause

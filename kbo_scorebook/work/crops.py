@@ -32,15 +32,15 @@ def crop(g, kind, key, field=None, table=None, height=520):
 
 
 def sheet(tiles, across):
-    """[(번호, 그림)] -> 번호를 붙인 한 장"""
+    """[(제목, 그림)] -> 제목을 붙인 한 장"""
     w, h = max(t.shape[1] for _, t in tiles), max(t.shape[0] for _, t in tiles)
     rows = []
     for i in range(0, len(tiles), across):
         row = []
         for n, t in tiles[i:i + across]:
-            box = np.full((h + 46, w + 24, 3), 255, np.uint8)
-            cv2.putText(box, f"#{n}", (10, 34), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (200, 0, 0), 3)
-            box[42:42 + t.shape[0], 10:10 + t.shape[1]] = t
+            box = np.full((h + 32, w + 12, 3), 255, np.uint8)
+            cv2.putText(box, n, (6, 23), cv2.FONT_HERSHEY_SIMPLEX, min(.75, w / (len(n) * 15)), (200, 0, 0), 2)
+            box[29:29 + t.shape[0], 6:6 + t.shape[1]] = t
             cv2.rectangle(box, (0, 0), (box.shape[1] - 1, box.shape[0] - 1), (0, 140, 0), 2)
             row.append(box)
         row += [np.full_like(row[0], 255)] * (across - len(row))

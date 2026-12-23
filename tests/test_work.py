@@ -1,4 +1,3 @@
-import json
 import sys
 import tempfile
 import unittest
@@ -45,25 +44,26 @@ class WorkTest(unittest.TestCase):
             self.assertEqual(queue.clean(field, v), "" if v is None else "?", (field, v))
         self.assertEqual(queue.clean("home", "error 3"), "error")
 
-    def test_json_is_found_among_words(self):
-        self.assertEqual(ask.parse('읽었습니다 {음}\n```json\n{"1": "B {"}\n```\n끝'), {"1": "B {"})
-        self.assertIsNone(ask.parse("모르겠습니다"))
+    def test_answer_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "답.txt").write_text("읽은 결과입니다\n1 B S- H\n#2: ?\n3. left; steal 4\n4\n", encoding="utf-8")
+            self.assertEqual(ask.answers(d), {1: "B S- H", 2: "?", 3: "left; steal 4", 4: ""})
 
     def test_cli_answers_reach_the_right_items(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             items = queue.make("가", draft())
-            keys = ["가|투구|3-2|strip", "가|타석|3-2"]
-            for n, (kind, key) in enumerate(zip(("투구", "타석"), keys), 1):
-                queue.save(d / f"묶음00{n}.목록.json", {"kind": kind, "asked": [key]})
-                (d / f"묶음00{n}.질문.txt").write_text(kind, encoding="utf-8")
+            asked = {1: ["가|투구|3-2|strip"], 2: ["가|타석|3-2|center", "가|타석|3-2|second"], 3: ["가|기록표|0|pitches"]}
+            queue.save(d / "묶음001.목록.json", {"kind": "투구", "asked": asked})
             fake = d / "가짜.py"
-            fake.write_text("import sys,json\nk=sys.stdin.buffer.read().decode('utf-8')\n"
-                            "print(json.dumps({'1': 'B S' if k == '투구' else {'center': 'earned'}}))", encoding="utf-8")
-            waiting = sorted(d.glob("*.목록.json"))
+            fake.write_text("import sys\nsys.stdin.buffer.read()\nsys.stdout.buffer.write('1 B S\\n2 earned; steal 4\\n3 85; 2\\n'.encode())", encoding="utf-8")
+            waiting = ask.build(d, {"가": (None, items)}, kinds=())
+            self.assertEqual(waiting, [(d / "묶음001.png", "투구", [1, 2, 3])])
             self.assertEqual(ask.run(waiting, f'"{Path(sys.executable).as_posix()}" "{fake.as_posix()}"'), [])
             ask.collect(d, {"가": (None, items)})
-            self.assertEqual({q["field"]: q["ai"] for q in items if q["kind"] != "기록표"}, {"strip": "B S", "center": "earned", "second": "?"})
+            self.assertEqual({q["id"]: q["ai"] for q in items if q["field"] != "name"},
+                             {"가|투구|3-2|strip": "B S", "가|타석|3-2|center": "earned", "가|타석|3-2|second": "steal 4", "가|기록표|0|pitches": "?"})
+            self.assertEqual(ask.build(d, {"가": (None, items)}, kinds=()), [])
 
     def test_names_are_not_sent_unless_asked(self):
         with tempfile.TemporaryDirectory() as d:
@@ -71,8 +71,8 @@ class WorkTest(unittest.TestCase):
             self.assertEqual(ask.build(d, {"가": ("없는사진.jpg", items)}), [])
 
     def test_sheet_keeps_every_tile(self):
-        s = crops.sheet([(n, np.zeros((50, 30 + n, 3), np.uint8)) for n in range(1, 6)], 4)
-        self.assertEqual(s.shape, (2 * 96, 4 * 59, 3))
+        s = crops.sheet([(f"#{n}", np.zeros((50, 30 + n, 3), np.uint8)) for n in range(1, 6)], 4)
+        self.assertEqual(s.shape, (2 * 82, 4 * 47, 3))
 
 
 if __name__ == "__main__":

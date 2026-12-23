@@ -1,7 +1,8 @@
 """폴더에 기록지를 넣고 돌린다. 같은 명령을 다시 돌리면 남은 일만 이어서 한다. 폴더를 적지 않으면 "작업"을 쓴다.
 
   python -m kbo_scorebook.work                           처음 한 번 돌리면 폴더가 생긴다. 작업/넣기 에 사진을 넣고 다시 돌린다
-  python -m kbo_scorebook.work --ai claude          애매한 칸을 로그인된 AI CLI에 먼저 묻는다(claude, codex, gemini 또는 직접 쓴 명령)
+  python -m kbo_scorebook.work --ask-only           애매한 칸을 모은 그림을 만들고 질문을 화면에 적는다. 켜 둔 AI가 보고 답.txt를 쓴다
+  python -m kbo_scorebook.work --ai claude          켜 둔 AI 없이 로그인된 CLI를 부른다(claude, codex, gemini 또는 직접 쓴 명령)
   python -m kbo_scorebook.work --review             남은 칸을 사람이 화면에서 고른다
 """
 import argparse
@@ -29,11 +30,12 @@ def main():
     ap.add_argument("folder", nargs="?", default="작업")
     ap.add_argument("--ai", help="claude, codex, gemini 또는 질문을 표준 입력으로 받는 명령. {image}는 그림 경로로 바뀐다")
     ap.add_argument("--ai-names", action="store_true", help="투수 이름 칸도 AI에 보낸다(기본은 보내지 않음)")
-    ap.add_argument("--ask-only", action="store_true", help="질문 묶음만 만든다. AI가 직접 답 파일을 쓸 때")
+    ap.add_argument("--ask-only", action="store_true", help="그림과 질문만 만든다. 켜 둔 AI가 직접 답할 때")
+    ap.add_argument("--only", choices=list(ask.ASK), nargs="+", default=list(ask.ASK), help="AI에 물을 종류(기본: 모두). 나머지는 사람이 본다")
     ap.add_argument("--review", action="store_true", help="검수 화면을 연다")
     ap.add_argument("--roster", help="선수 명단(기본: 작업폴더/명단.txt)")
     ap.add_argument("--models", help="추가 학습한 모델 폴더(기본: 작업폴더/모델)")
-    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--port", type=int, default=8765, help="검수 화면 주소의 번호")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args()
     root = Path(a.folder)
@@ -78,17 +80,23 @@ def main():
     asks.mkdir(exist_ok=True)
     if a.ai or a.ask_only:
         ask.collect(asks, games)
-        waiting = ask.build(asks, games, a.ai_names)
+        waiting = ask.build(asks, games, a.ai_names, a.only)
         if a.ai and waiting:
             print(f"AI에 묻는 중: {len(waiting)}묶음", flush=True)
             for e in ask.run(waiting, a.ai):
                 print(" 실패", e)
         elif waiting:
-            print(f"질문 {len(waiting)}묶음을 만들었습니다: {asks}\n묶음마다 그림과 질문.txt를 읽고 같은 이름의 답.json을 쓴 뒤 다시 돌리세요")
+            print(ask.question({k for _, k, _ in waiting}))
+            for image, kind, n in waiting:
+                print(f"{image}  [{kind}] #{n[0]}~#{n[-1]}")
+            print(f"\n위 그림을 모두 본 뒤 답을 {asks / '답.txt'} 하나에 쓰고(있으면 이어 쓴다) 다시 돌리세요")
+            return
     ask.collect(asks, games)
     lines = [settle(g) for g in games]
     result.summary(out, lines + failed)
     left = sum(q[7] for q in lines)
+    for q in lines:
+        print(f"{q[0]}: 투구 {q[3]} (투수별 {q[4]}) | 사람이 볼 항목 {q[7]}" + (f" | {q[8]}" if q[8] else ""))
     print(f"\n기록지 {len(lines)}장 | 확정: AI와 일치 {sum(q[5] for q in lines)}, 사람 {sum(q[6] for q in lines)} | 사람이 볼 항목 {left}개"
           f"\n결과: {out / '전체요약.csv'}")
     if a.review and games:
