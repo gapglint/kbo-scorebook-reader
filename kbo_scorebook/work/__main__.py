@@ -4,16 +4,17 @@
   python -m kbo_scorebook.work --ask-only           애매한 칸을 모은 그림을 만들고 질문을 화면에 적는다. 켜 둔 AI가 보고 답.txt를 쓴다
   python -m kbo_scorebook.work --ai claude          켜 둔 AI 없이 로그인된 CLI를 부른다(claude, codex, gemini 또는 직접 쓴 명령)
   python -m kbo_scorebook.work --review             남은 칸을 사람이 화면에서 고른다
+  python -m kbo_scorebook.work --left               검수할 것이 얼마나 쌓였는지 본다. 검수 화면을 켜지 않아도 쌓인다
   python -m kbo_scorebook.work --learn              고친 기록지로 추가 학습하고 나아졌으면 새 모델로 바꾼다
 """
 import argparse
-from pathlib import Path
 
 from .. import predict
 from ..__main__ import roster
 from ..core import grid, labels
 from ..train.label import IMAGES, extra
 from . import ask, learn, queue, result, review
+from .desk import Desk
 
 
 def draft(path, out, names):
@@ -34,6 +35,7 @@ def main():
     ap.add_argument("--ask-only", action="store_true", help="그림과 질문만 만든다. 켜 둔 AI가 직접 답할 때")
     ap.add_argument("--only", choices=list(ask.ASK), nargs="+", default=list(ask.ASK), help="AI에 물을 종류(기본: 모두). 나머지는 사람이 본다")
     ap.add_argument("--review", action="store_true", help="검수 화면을 연다")
+    ap.add_argument("--left", action="store_true", help="검수할 것이 얼마나 쌓였는지만 본다")
     ap.add_argument("--learn", action="store_true", help="검수를 마친 기록지로 추가 학습한다")
     ap.add_argument("--quick", action="store_true", help="--learn이 끝까지 도는지만 본다")
     ap.add_argument("--roster", help="선수 명단(기본: 작업폴더/명단.txt)")
@@ -41,13 +43,14 @@ def main():
     ap.add_argument("--port", type=int, default=8765, help="검수 화면 주소의 번호")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args()
-    root = Path(a.folder)
-    inbox, check, out, study = (root / n for n in ("넣기", "확인", "결과", "학습자료"))
-    for p in (inbox, check, out, study):
-        p.mkdir(parents=True, exist_ok=True)
-    if review.running(root, a.port, a.review and not a.no_browser):
-        if not a.review:
-            print("검수를 마친 뒤 다시 돌리세요")
+    desk = Desk(a.folder)
+    root, inbox, check, out = desk.root, desk.inbox, desk.check, desk.out
+    if a.left:
+        left = desk.waiting()
+        new = [p.name for p in desk.photos() if not (check / p.stem / "항목.json").exists()]
+        print(f"검수할 항목 {sum(left.values())}개" + "".join(f"\n  {g}: {n}개" for g, n in left.items()) + f"\n아직 읽지 않은 사진 {len(new)}장")
+        return
+    if a.review and review.running(root, a.port, not a.no_browser):
         return
     names = roster(a.roster or (root / "명단.txt" if (root / "명단.txt").exists() else None))
     if a.learn:
@@ -56,7 +59,7 @@ def main():
     models = a.models or (root / "모델" if (root / "모델").is_dir() else None)
     if models:
         print("추가 학습한 모델 사용:", ", ".join(predict.use(models)))
-    photos = sorted(p for p in inbox.iterdir() if p.suffix.lower() in IMAGES)
+    photos = desk.photos()
     other = [p.name for p in inbox.iterdir() if p.suffix.lower() not in (*IMAGES, ".txt") and not p.name.startswith(".")]
     if other:
         print(f"읽을 수 없는 파일: {', '.join(other)}. 사진 형식({' '.join(sorted(IMAGES))})으로 바꿔 넣으세요")
@@ -65,34 +68,26 @@ def main():
         return
     if len({p.stem for p in photos}) < len(photos):
         raise SystemExit("확장자만 다른 같은 이름의 사진이 있습니다. 이름을 바꿔 주세요")
-    games, failed, grids = {}, [], {}
+    failed = []
     for p in photos:
-        here = check / p.stem
         try:
-            if not (here / "항목.json").exists():
+            if not (check / p.stem / "항목.json").exists():
                 print(f"읽는 중: {p.name}", flush=True)
-                draft(p, here, names)
-            games[p.stem] = (p, queue.load(here / "항목.json"))
+                draft(p, check / p.stem, names)
         except grid.GridError as e:
             failed.append([p.stem, "읽지 못함", "", "", "", "", "", "", str(e)])
             print(f"읽지 못함: {p.name}: {e}")
-
-    def settle(game):
-        photo, items = games[game]
-        queue.save(check / game / "항목.json", items)
-        d = queue.apply(labels.load_sheet(check / game / "초벌.json"), items)
-        if game not in grids:
-            grids[game] = grid.detect(photo)
-        line = result.write(out, game, d, grids[game], items)
-        done = all(q["human"] is not None or queue.settled(q)[1] for q in items)  # 사람도 모르는 값은 그 값만 학습에서 빠진다
-        d.update(reviewed=done, labeler="model+ai+human" if any(q["ai"] for q in items) else "model+human")
-        queue.save(study / f"{game}.json", d)
-        return line
-
+    games = desk.games()
     asks = check / "AI"
     asks.mkdir(exist_ok=True)
-    if a.ai or a.ask_only:
+
+    def collect():
         ask.collect(asks, games)
+        for g, (_, items) in games.items():
+            queue.save(check / g / "항목.json", items)
+
+    collect()
+    if a.ai or a.ask_only:
         waiting = ask.build(asks, games, a.ai_names, a.only)
         if a.ai and waiting:
             print(f"AI에 묻는 중: {len(waiting)}묶음", flush=True)
@@ -104,28 +99,27 @@ def main():
                 print(f"{image}  [{kind}] #{n[0]}~#{n[-1]}")
             print(f"\n위 그림을 모두 본 뒤 답을 {asks / '답.txt'} 하나에 쓰고(있으면 이어 쓴다) 다시 돌리세요")
             return
-    ask.collect(asks, games)
-    lines = [settle(g) for g in games]
-    result.summary(out, lines + failed)
-    left = sum(q[7] for q in lines)
-    for q in lines:
-        print(f"{q[0]}: 투구 {q[3]} (투수별 {q[4]}) | 사람이 볼 항목 {q[7]}" + (f" | {q[8]}" if q[8] else ""))
-    print(f"\n기록지 {len(lines)}장 | 확정: AI와 일치 {sum(q[5] for q in lines)}, 사람 {sum(q[6] for q in lines)} | 사람이 볼 항목 {left}개"
-          f"\n결과: {out / '전체요약.csv'}")
-    if a.review and games:
-        server = review.serve(games, settle, root, a.port, not a.no_browser)
+        collect()
+
+    def wrap():
+        """모든 경기의 결과를 새로 쓰고 요약한다."""
+        lines = [desk.settle(g) for g in desk.games()]
+        result.summary(out, lines + failed)
+        for q in lines:
+            print(f"{q[0]}: 투구 {q[3]} (투수별 {q[4]}) | 남은 항목 {q[7]}" + (f" | {q[8]}" if q[8] else ""))
+        print(f"\n기록지 {len(lines)}장 | 확정: AI와 일치 {sum(q[5] for q in lines)}, 사람 {sum(q[6] for q in lines)}"
+              f" | 검수할 항목 {sum(desk.waiting().values())}개\n결과: {out / '전체요약.csv'}")
+
+    wrap()
+    if a.review:
+        server = review.serve(desk, a.port, not a.no_browser)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
         server.server_close()
-        lines = [settle(g) for g in games]
-        result.summary(out, lines + failed)
-        for q in lines:
-            print(f"{q[0]}: 투구 {q[3]} (투수별 {q[4]}) | 남은 항목 {q[7]}" + (f" | {q[8]}" if q[8] else ""))
-        print(f"검수를 마쳤습니다. 사람이 고른 항목 {sum(q[6] for q in lines)}개, 남은 항목 {sum(q[7] for q in lines)}개")
-    elif left:
-        print(f"남은 항목 확인: python -m kbo_scorebook.work {a.folder} --review")
+        print("\n검수를 마쳤습니다")
+        wrap()
 
 
 if __name__ == "__main__":

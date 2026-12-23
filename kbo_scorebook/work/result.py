@@ -10,7 +10,12 @@ from . import queue
 def _csv(path, head, rows):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+    try:
+        f = open(path, "w", encoding="utf-8-sig", newline="")
+    except PermissionError:
+        print(f"엑셀에서 열려 있어 새로 쓰지 못했습니다. 닫고 다시 돌리세요: {path.name}", flush=True)
+        return
+    with f:
         w = csv.writer(f)
         w.writerow(head)
         # 엑셀이 '-'나 '='로 시작하는 글자를 수식으로 읽지 않게 한다

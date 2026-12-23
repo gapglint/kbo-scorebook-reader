@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from kbo_scorebook.work import ask, crops, learn, queue
+from kbo_scorebook.work.desk import Desk
 
 
 def draft():
@@ -65,6 +66,20 @@ class WorkTest(unittest.TestCase):
             self.assertEqual({q["id"]: q["ai"] for q in items if q["field"] != "name"},
                              {"가|투구|3-2|strip": "B S", "가|타석|3-2|center": "earned", "가|타석|3-2|second": "steal 4", "가|기록표|0|pitches": "?"})
             self.assertEqual(ask.build(d, {"가": (None, items)}, kinds=()), [])
+
+    def test_choices_survive_a_reading_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            desk = Desk(d)
+            (desk.inbox / "가.jpg").write_bytes(b"")
+            self.assertEqual((desk.waiting(), desk.games()), ({}, {}))  # 아직 읽지 않은 사진
+            items = queue.make("가", draft())
+            queue.save(desk.check / "가" / "항목.json", items)
+            self.assertEqual(desk.waiting(), {"가": 5})
+            desk.choose("가", "가|투구|3-2|strip", "B W")
+            desk.choose("가", "가|기록표|0|name", "?")
+            queue.save(desk.check / "가" / "항목.json", items)  # 고른 뒤에 읽는 쪽이 예전 값으로 다시 써도
+            self.assertEqual({q["id"]: q["human"] for q in desk.items("가") if q["human"]}, {"가|투구|3-2|strip": "B W", "가|기록표|0|name": "?"})
+            self.assertEqual(desk.waiting(), {"가": 3})
 
     def test_names_are_not_sent_unless_asked(self):
         with tempfile.TemporaryDirectory() as d:

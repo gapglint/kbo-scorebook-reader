@@ -7,10 +7,12 @@ import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Thread
 from urllib.parse import unquote
 
-from ..core import grid, labels, pitcher_table
+import cv2
+
+from ..core import labels, pitcher_table
 from ..predict.pitcher_table import TITLES
 from . import crops, queue
 
@@ -48,7 +50,7 @@ def mark(folder):
 
 
 def running(folder, port, show=True):
-    """이 폴더의 검수 화면이 이미 켜져 있으면 그것을 연다. 두 번 켜면 서로의 답을 덮어쓴다."""
+    """이 폴더의 검수 화면이 이미 켜져 있으면 그것을 연다."""
     address = f"http://127.0.0.1:{port}/"
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -63,21 +65,27 @@ def running(folder, port, show=True):
     return True
 
 
-def serve(games, settle, folder, port=0, show=True):
-    """games: {경기: (사진, 항목들)}. settle(경기): 답을 저장할 때마다 부른다. 화면에서 "검수 마치기"를 누르면 멈춘다."""
-    token, lock, grids = secrets.token_urlsafe(16), Lock(), {}
-    index = {q["id"]: (game, q) for game, (_, items) in games.items() for q in items}
+def serve(desk, port=0, show=True):
+    """고른 값은 그때그때 저장한다. 켜 둔 동안 새로 읽은 기록지도 화면에 나타난다. "검수 마치기"를 누르면 멈춘다."""
+    folder, token, tables = desk.root, secrets.token_urlsafe(16), {}
     page = (Path(__file__).parent / "review.html").read_text(encoding="utf-8").replace("__TOKEN__", token)
 
-    def picture(key):
-        game, q = index[key]
-        with lock:
-            if game not in grids:
-                g = grid.detect(games[game][0])
-                grids[game] = g, pitcher_table.find(g)
-            g, table = grids[game]
-        import cv2
-        return cv2.imencode(".png", crops.crop(g, q["kind"], q["key"], q["field"], table))[1].tobytes()
+    def find(key):
+        """(경기, 항목) 또는 (None, None)"""
+        game = key.split("|")[0]
+        items = desk.items(game) if game in {p.stem for p in desk.photos()} and (desk.check / game / "항목.json").exists() else []
+        return next(((game, q) for q in items if q["id"] == key), (None, None))
+
+    def picture(game, q):
+        g = desk.grid(game)
+        if game not in tables:
+            tables[game] = pitcher_table.find(g)
+        return cv2.imencode(".png", crops.crop(g, q["kind"], q["key"], q["field"], tables[game]))[1].tobytes()
+
+    def listing():
+        out = [{**q, "game": g, "title": queue.KOREAN.get(q["field"]) or TITLES[q["field"]], "choices": choices(q["field"])}
+               for g, (_, items) in desk.games().items() for q in items if q["human"] is not None or queue.settled(q)[1] is None]
+        return sorted(out, key=lambda q: q["ai"] is None and q["field"] != "name")  # AI가 아직 안 본 것은 뒤로
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, body, kind="application/json", code=200):
@@ -100,11 +108,9 @@ def serve(games, settle, folder, port=0, show=True):
             if self.path == "/":
                 return self.reply(page.encode(), "text/html")
             if self.path == "/items":
-                out = [{**q, "game": g, "title": queue.KOREAN.get(q["field"]) or TITLES[q["field"]], "choices": choices(q["field"])}
-                       for g, q in index.values() if q["human"] is not None or queue.settled(q)[1] is None]
-                return self.reply(json.dumps(out, ensure_ascii=False).encode())
-            key = unquote(self.path[1:].rsplit("/", 1)[0]).removeprefix("image/")
-            return self.reply(picture(key), "image/png") if key in index else self.reply(b"{}", code=404)
+                return self.reply(json.dumps(listing(), ensure_ascii=False).encode())
+            game, q = find(unquote(self.path[1:].rsplit("/", 1)[0]).removeprefix("image/"))
+            return self.reply(picture(game, q), "image/png") if q else self.reply(b"{}", code=404)
 
         def do_POST(self):
             size = int(self.headers.get("Content-Length", 0))
@@ -115,15 +121,15 @@ def serve(games, settle, folder, port=0, show=True):
                 Thread(target=self.server.shutdown).start()  # 이 요청 안에서 부르면 서로 기다린다
                 return None
             v = json.loads(self.rfile.read(size))
-            if v.get("id") not in index:
+            game, q = find(str(v.get("id")))
+            if q is None:
                 return self.reply(b"{}", code=404)
-            game, q = index[v["id"]]
             answer = queue.clean(q["field"], v["value"])
             if answer == queue.UNKNOWN and v["value"] != queue.UNKNOWN:
                 return self.reply('{"error": "형식이 맞지 않습니다"}'.encode(), code=400)
-            with lock:
-                q["human"] = answer
-                settle(game)
+            with desk.lock:
+                desk.choose(game, q["id"], answer)
+                desk.settle(game)
             return self.reply(json.dumps({"value": answer}, ensure_ascii=False).encode())
 
         def log_message(self, *_):
