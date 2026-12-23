@@ -4,7 +4,10 @@
               "unsure": [항목 이름]}
 열 하나(reading): {"header": {...}, "cells": {"r1": cell, ...}}
 기록지 하나(sheet 파일, JSON): {"version": 1, "image": "파일 이름", "labeler": "human|llm|model",
-              "reviewed": bool, "columns": {"1": reading, ...}}
+              "reviewed": bool, "columns": {"1": reading, ...},
+              "pitches": {"열-타순": "B- B C S H"},          적은 순서대로. 뒤에 -는 주루 가로선, C는 투수 교체, ?가 있으면 쓰지 않는다
+              "pitchers": [{"row": 0, "name": "…", "ip": 2, "third": 1, "batters": 22, "pitches": 85, …, "unsure": []}]}
+unsure에 적힌 항목은 학습과 채점에서 뺀다. 확인을 마쳤으면 지운다.
 """
 import json
 from pathlib import Path
@@ -41,9 +44,9 @@ def targets(cell):
     return out
 
 
-def save_sheet(path, image, columns, labeler, reviewed=False):
+def save_sheet(path, image, columns, labeler, reviewed=False, **more):
     Path(path).write_text(json.dumps({"version": VERSION, "image": Path(image).name, "labeler": labeler,
-                                      "reviewed": reviewed, "columns": {str(c): r for c, r in columns}},
+                                      "reviewed": reviewed, "columns": {str(c): r for c, r in columns}, **more},
                                      ensure_ascii=False, indent=1), encoding="utf-8")
 
 

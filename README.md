@@ -7,6 +7,7 @@ kbo_scorebook/
   core/     격자 찾기, 장타 선, 조립과 검산, 칸 이미지(cells.py), 라벨 형식(labels.py)
   predict/  학습된 모델로 판독
   train/    합성 데이터, 초벌 라벨(LLM 또는 모델), 학습
+  score.py  검수한 라벨로 채점
   models/   기본 모델(.onnx 사용, .npz 추가 학습)과 성적표(.json)
 ```
 
@@ -14,19 +15,22 @@ kbo_scorebook/
 ```
 pip install -r requirements.txt
 python -m kbo_scorebook 기록지.jpg --linescore 0,2,8,2,4 --json out.json
-python -m kbo_scorebook 기록지.jpg --model 우리모델.onnx
 python -m kbo_scorebook 기록지.jpg --llm          # 비전 LLM으로 읽기. GEMINI_API_KEY 필요
 ```
 칸마다 `unsure`에 확실하지 않은 항목이 적힌다. 검산은 의심 가는 곳을 알려 줄 뿐 값을 고치지 않는다.
 
 ## 자기 기록지로 추가 학습
+사진은 컴퓨터 밖으로 나가지 않는다(`--by llm`을 쓸 때만 예외). 이어서 개발하는 사람과 AI는 [AGENTS.md](AGENTS.md)를 먼저 읽는다.
 ```
 pip install -r requirements-train.txt
-python -m kbo_scorebook.train.label 사진폴더 라벨폴더 --by model   # 외부로 보내지 않음. --by llm 은 이닝 칸을 API로 보낸다
-# 라벨을 사람이 고치고 "reviewed": true 로 바꾼다. 검수 전 라벨은 학습에 쓰지 않는다
-python -m kbo_scorebook.train.fit --base kbo_scorebook/models/base --labels 라벨폴더 --images 사진폴더 --out models/ours
+python -m kbo_scorebook.train.label 사진 라벨 --roster 명단.txt      # 타석, 투구, 투수 기록표의 초벌
+# 라벨을 고치고 확인한 항목을 unsure에서 지운 뒤 "reviewed": true 로 바꾼다. 라벨/학습과 라벨/채점으로 나눠 둔다
+python -m kbo_scorebook.train.fonts 글꼴                             # 글자 모델용 공개 글꼴. 이때만 인터넷을 쓴다
+python -m kbo_scorebook.train.tune --labels 라벨/학습 --images 사진 --fonts 글꼴 --out 우리모델
+python -m kbo_scorebook.score --labels 라벨/채점 --images 사진 --models 우리모델
+python -m kbo_scorebook 기록지.jpg --models 우리모델                 # 나아졌으면 이렇게 쓴다
 ```
-일부 기록지는 학습에서 빼 두고 새 모델이 정말 나아졌는지 비교한다. 칸이 아니라 기록지 단위로 나눠야 한다(같은 사람의 글씨가 양쪽에 섞이면 점수가 부풀려진다).
+먼저 `tune --quick`으로 끝까지 도는지 확인한다. 채점용은 칸이 아니라 기록지 단위로 나눠야 한다(같은 기록지가 양쪽에 섞이면 점수가 부풀려진다). 라벨 형식은 `kbo_scorebook/core/labels.py`에 있다.
 
 ## 투구와 투수별 투구수
 

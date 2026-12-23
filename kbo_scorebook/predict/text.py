@@ -11,8 +11,8 @@ SHIFTS = ((0, 0), (0, 4), (-2, 0), (2, 0))
 
 
 class TextModel:
-    def __init__(self, path=BASE_MODEL):
-        self.session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    def __init__(self, path=None):
+        self.session = onnxruntime.InferenceSession(str(path or BASE_MODEL), providers=["CPUExecutionProvider"])
 
     def logp(self, cells):
         """(칸, 시간, 글자) 로그 확률. 조금씩 밀어 읽고 평균 낸다."""

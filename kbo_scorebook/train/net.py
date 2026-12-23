@@ -1,4 +1,7 @@
 """칸 하나를 읽는 작은 CNN. 공통 특징을 뽑고 사분면별로 나눠 읽는다."""
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+
 import numpy as np
 import torch
 from torch import nn
@@ -35,6 +38,11 @@ class CellNet(nn.Module):
             how.append(m[1](z))
             by.append(m[2](z))
         return (self.center[1](c), self.result[1](r), *how, *by)
+
+
+def workers(n, **more):
+    """칸을 그리는 작업 프로세스. 스레드를 쓰는 OpenCV·torch를 부른 뒤 복제(fork)하면 멈추므로 새로 띄운다(spawn)."""
+    return ProcessPoolExecutor(n, mp_context=multiprocessing.get_context("spawn"), **more)
 
 
 def average(old, new, n):

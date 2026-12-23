@@ -6,7 +6,7 @@
 import argparse
 import json
 import time
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -39,7 +39,7 @@ def _make(args):
 def synthetic(n, seed, workers):
     x, y = np.empty((n, 2, cells.SIZE, cells.SIZE), np.uint8), np.empty((n, len(N.HEADS)), np.int64)
     jobs = [([seed, i], min(500, n - i)) for i in range(0, n, 500)]
-    with ProcessPoolExecutor(workers) as ex:
+    with N.workers(workers) as ex:
         for (s, k), (a, b) in zip(jobs, ex.map(_make, jobs)):
             x[s[1]:s[1] + k], y[s[1]:s[1] + k] = a, b
     return x, y

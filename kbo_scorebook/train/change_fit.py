@@ -2,7 +2,6 @@
 import argparse
 import json
 import time
-from concurrent.futures import ProcessPoolExecutor
 
 import cv2
 import numpy as np
@@ -11,7 +10,7 @@ from torch.nn import functional as F
 from torch.optim.swa_utils import AveragedModel
 
 from ..predict import pitches as R
-from . import change_net, change_synth, net as N
+from . import change_net, change_synth, net as N, real
 
 BATCH = 64
 
@@ -31,24 +30,35 @@ def _batch(seed):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
+    ap.add_argument("--base", help="이어서 학습할 모델(확장자 없는 경로)")
+    ap.add_argument("--labels", help="검수한 라벨 폴더. --images와 함께 주면 실제 칸을 섞어 학습한다")
+    ap.add_argument("--images")
     ap.add_argument("--cells", type=int, default=96000)
     ap.add_argument("--lr", type=float, default=3e-3)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--workers", type=int, default=3)
     a = ap.parse_args()
+    cells, rng = [], np.random.default_rng(a.seed)
+    if a.labels:
+        cells = real.strips(a.labels, a.images)
+        print(f"실제 칸 {len(cells)}개를 섞습니다", flush=True)
     torch.manual_seed(a.seed)
     torch.set_num_threads(1)
     net, total, t0, losses = change_net.ChangeNet(), a.cells // BATCH, time.time(), []
+    if a.base:
+        N.load_weights(net, a.base + ".npz")
     opt = torch.optim.AdamW(net.parameters(), a.lr, weight_decay=.02)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=total, pct_start=.1)
     ema = AveragedModel(net, multi_avg_fn=N.average, use_buffers=True)
-    with ProcessPoolExecutor(a.workers) as ex:
+    with N.workers(a.workers) as ex:
         queue, sent = [], 0
         for step in range(1, total + 1):
             while sent < total and len(queue) < 12:
                 queue.append(ex.submit(_batch, (a.seed, sent)))
                 sent += 1
             x, top, mid = queue.pop(0).result()
+            if cells:
+                real.mix_change(x, top, mid, cells, rng)
             x = torch.from_numpy(x).float().div_(255)
             x[:, :2] = (x[:, :2] * torch.empty(len(x), 1, 1, 1).uniform_(.7, 1.15)).clamp_(0, 1)
             z = net(x)
@@ -74,8 +84,8 @@ def main():
     acc = {"새 타자부터 교체": share(p[y] > .5), "잘못 찾음": share(p[~y] > .5), "타석 도중 교체": share(q[has] > .5),
            "자리까지 맞음": share((q[has] > .5) & near[has]), "도중 교체를 잘못 찾음": share(q[~has] > .5)}
     print("합성 검증:", acc)
-    with open(a.out + ".json", "w") as f:
-        json.dump({"synthetic_cells": a.cells, "synthetic_check": acc}, f, ensure_ascii=False, indent=1)
+    with open(a.out + ".json", "w", encoding="utf-8") as f:
+        json.dump({"synthetic_cells": a.cells, "real_cells": len(cells), "synthetic_check": acc}, f, ensure_ascii=False, indent=1)
 
 
 if __name__ == "__main__":

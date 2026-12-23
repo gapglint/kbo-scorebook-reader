@@ -1,9 +1,25 @@
-# 실명이 있는 기록지와 판독 결과는 커밋하지 않는다
+# 실명이 있는 기록지, 라벨, 판독 결과, 명단은 커밋하지 않는다(공개 저장소)
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[pP][nN][gG]
+*.[wW][eE][bB][pP]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[bB][mM][pP]
+*.[hH][eE][iI][cC]
+*.[pP][dD][fF]
+*.csv
+*.xls
+*.xlsx
+*.json
+!/kbo_scorebook/models/*.json
 /data/
 /runs/
-*.jpg
-*.jpeg
-*.png
-*.pdf
+/작업/
+/사진/
+/라벨/
+/우리모델/
+/글꼴/
+*명단*
 __pycache__/
 .venv/

@@ -8,8 +8,8 @@ from ..core import cells, trace
 from ..core.labels import BASES, CENTER, HOW, NOT_PA, RESULT
 from . import rules
 
-_MODELS = Path(__file__).parents[1] / "models"
-BASE_MODEL = f"{_MODELS / 'base.onnx'},{_MODELS / 'base2.onnx'}"  # 따로 학습한 두 모델의 확률을 평균 낸다
+MODELS = Path(__file__).parents[1] / "models"
+BASE_MODEL = f"{MODELS / 'base.onnx'},{MODELS / 'base2.onnx'}"  # 따로 학습한 두 모델의 확률을 평균 낸다
 SURE = 0.55  # 확률이 이보다 낮은 항목은 사람이 확인하도록 표시한다
 
 SHIFTS = ((0, 0), (0, -4), (0, 4), (-4, 0), (4, 0))
@@ -21,9 +21,9 @@ def _softmax(z):
 
 
 class Model:
-    def __init__(self, path=BASE_MODEL):
+    def __init__(self, path=None):
         """path: 모델 파일. 쉼표로 여럿을 주면 함께 읽어 평균 낸다."""
-        self.sessions = [onnxruntime.InferenceSession(p, providers=["CPUExecutionProvider"]) for p in str(path).split(",")]
+        self.sessions = [onnxruntime.InferenceSession(p, providers=["CPUExecutionProvider"]) for p in str(path or BASE_MODEL).split(",")]
         self.names = [o.name for o in self.sessions[0].get_outputs()]
 
     def probs(self, inputs):

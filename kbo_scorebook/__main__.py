@@ -74,6 +74,7 @@ def main():
     ap = argparse.ArgumentParser(prog="kbo_scorebook")
     ap.add_argument("image")
     ap.add_argument("--model", help="쓸 모델 파일(.onnx). 쉼표로 여럿을 주면 평균 낸다. 없으면 기본 모델")
+    ap.add_argument("--models", help="추가 학습한 모델 폴더(train.tune의 --out). 없는 모델은 기본 모델을 쓴다")
     ap.add_argument("--llm", nargs="?", const="default", help="비전 LLM으로 읽기(모델 이름을 줄 수 있음)")
     ap.add_argument("--linescore", help="기록지 점수표의 이닝별 득점(검산용)")
     ap.add_argument("--pitch-count", help="기록지 하단의 이닝별 투구수(검산용)")
@@ -82,6 +83,9 @@ def main():
     ap.add_argument("--json", help="판독 결과를 저장할 파일")
     ap.add_argument("--grid-only", action="store_true", help="격자만 확인")
     a = ap.parse_args()
+    if a.models:
+        from . import predict
+        print("새 모델 사용:", ", ".join(predict.use(a.models)))
 
     g = grid.detect(a.image)
     print(f"격자: 이닝 {len(g.cols)}열 × 타순 {len(g.rows)}행, 기록된 열 {[c + 1 for c in grid.used_columns(g)]}")

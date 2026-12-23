@@ -20,8 +20,8 @@ BREAK = np.log(.04)
 
 
 class PitchModel:
-    def __init__(self, path=BASE_MODEL):
-        self.session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    def __init__(self, path=None):
+        self.session = onnxruntime.InferenceSession(str(path or BASE_MODEL), providers=["CPUExecutionProvider"])
 
     def maps(self, inputs):
         x, out = np.asarray(inputs), 0
@@ -34,8 +34,8 @@ class PitchModel:
 class ChangeModel:
     """투수 교체선을 모양으로 찾는다. 흑백 기록지처럼 색으로 가릴 수 없거나 타석 도중에 바뀐 경우에 쓴다."""
 
-    def __init__(self, path=CHANGE_MODEL):
-        self.session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    def __init__(self, path=None):
+        self.session = onnxruntime.InferenceSession(str(path or CHANGE_MODEL), providers=["CPUExecutionProvider"])
 
     def probs(self, inputs):
         """(칸마다 새 타자부터 바뀌었을 확률, [(타석 도중에 바뀌었을 확률, 가로지른 높이)])"""
@@ -91,11 +91,11 @@ def add_crossing(found, y):
     return found[:k] + [(kinds, 0.0, 0.0, P.WIDTH // P.STRIDE // 2, int(y // P.STRIDE))] + found[k:]
 
 
-def peaks(m):
+def peaks(m, low=None):
     """[(종류별 확률, 가로선, 넘침, x, y)] 적은 순서대로. 투구란은 위에서 아래로, 넘친 것은 아래에서 위로 적는다."""
     n = len(P.NAMES)
     top = m[:n].max(axis=0)
-    spots = np.argwhere((top == cv2.dilate(top, np.ones((3, 3)))) & (top > LOW))
+    spots = np.argwhere((top == cv2.dilate(top, np.ones((3, 3)))) & (top > (low or LOW)))
     out = []
     for y, x in sorted(spots, key=lambda q: -top[q[0], q[1]]):
         if any(abs(y - o[4]) <= 2 and abs(x - o[3]) <= 2 for o in out):

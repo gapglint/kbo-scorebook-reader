@@ -93,7 +93,7 @@ def read_table(grid, roster=(), model=None):
             unsure.append("batters")
         if sure < SURE:
             unsure.append("name")
-        out.append({"name": name, "other_names": others, **value, "unsure": sorted(set(unsure)),
+        out.append({"row": i, "name": name, "other_names": others, **value, "unsure": sorted(set(unsure)),
                     "other_pitches": [(n, round(float(v), 2)) for n, v in cand["pitches"] if v > -6]})
     return out
 

@@ -45,7 +45,10 @@ def skew_angle(gray):
 
 
 def load(path):
-    img = cv2.imread(str(path))
+    try:  # 윈도우의 cv2.imread는 한글 경로를 읽지 못한다
+        img = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)
+    except (OSError, cv2.error):
+        img = None
     if img is None:
         raise GridError(f"이미지를 읽을 수 없습니다: {path}")
     if img.shape[0] > img.shape[1]:
