@@ -66,6 +66,10 @@ claude          # 또는 codex
 
 사람이 고친 경기는 `작업/학습자료`에 쌓이고, 이것으로 추가 학습할 수 있습니다. 학습 방법, 코드 구조, 자세한 성적은 [DEVELOP.md](DEVELOP.md)에 있습니다.
 
+## 라이선스
+
+[MIT](LICENSE). 바탕으로 쓴 프로그램의 라이선스는 `LICENSE.upstream`에 있습니다.
+
 ## 출처
 
 격자의 선 검출과 기울기 보정은 [yasumorishima/baseball-scorebook-reader](https://github.com/yasumorishima/baseball-scorebook-reader)(MIT, `LICENSE.upstream`)를 바탕으로 했습니다. 이닝 열 단위로 읽는 구조도 참고했습니다.
