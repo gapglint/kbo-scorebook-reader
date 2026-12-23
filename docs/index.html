@@ -61,9 +61,17 @@ footer{border-top:2px solid var(--print);padding:28px 0 48px;font-size:14px;colo
 
 <section><h2>사람은 애매한 칸만 봅니다</h2>
 <p>2023년 기록지 2장으로 끝까지 돌려 본 결과입니다. 확실하다고 본 칸은 묻지 않고, 애매한 항목만 세 단계를 거칩니다.</p>
-<div class="steps"><div><h3>모델이 읽음</h3><strong>117개</strong><p class="soft">그래픽카드 없이, 여러 장이면 1장에 2~3초꼴(CPU 4개). 애매하다고 표시한 항목 수입니다.</p></div>
+<div class="steps"><div><h3>모델이 읽음</h3><strong>117개</strong><p class="soft">애매하다고 표시한 항목 수입니다.</p></div>
 <div><h3>AI가 따로 읽음</h3><strong>70개</strong><p class="soft">모델의 답을 모르는 채로 읽고, 같으면 확정합니다. 정답을 아는 56개는 모두 맞았습니다.</p></div>
 <div><h3>사람이 고름</h3><strong>47개</strong><p class="soft">둘이 다르거나 AI도 모르겠다고 한 항목입니다. 원본을 보며 화면에서 고릅니다.</p></div></div></section>
+
+<section><h2>24장을 1분 안에 읽습니다</h2>
+<p>여러 장을 넣으면 CPU 수만큼 동시에 읽습니다. 그래픽카드는 필요 없습니다. 중간에 멈춰도 다시 돌리면 이어서 읽습니다.</p>
+<div class="t"><table><tr><th>기록지</th><th>CPU 4개</th></tr>
+<tr><td>24장(직접 잼)</td><td class="n">1분 안</td></tr>
+<tr><td>100장(계산)</td><td class="n">약 4분</td></tr>
+<tr><td>1,000장(계산)</td><td class="n">약 40분</td></tr></table></div>
+<p>모델이 읽는 시간입니다. AI와 사람이 애매한 칸을 확인하는 시간은 따로 듭니다.</p></section>
 
 <section><h2>한 장을 통째로 읽으면</h2>
 <p>저장소에 딸린 연습용 기록지입니다. 경기와 이름은 지어냈고, 용지와 글씨는 프로그램이 그렸습니다. 누르면 크게 볼 수 있습니다.</p>
@@ -87,8 +95,11 @@ footer{border-top:2px solid var(--print);padding:28px 0 48px;font-size:14px;colo
 cd kbo-scorebook-reader
 claude        <span class="soft"># 또는 codex</span>
 &gt; 연습용으로 해 봐     <span class="soft"># 딸린 기록지로 연습</span>
-&gt; 기록지 읽어줘        <span class="soft"># 내 기록지 읽기</span></pre>
+&gt; 기록지 읽어줘        <span class="soft"># 내 기록지 읽기</span>
+&gt; 투구만 읽어줘        <span class="soft"># 투구 종류만 읽기</span></pre>
 <p>사진은 말하기 전에 내려받은 폴더 안의 <code>작업/넣기</code>에 넣어 두세요. 다른 곳에 있으면 "바탕화면의 기록지 폴더 읽어줘"처럼 말해도 됩니다. 결과는 <code>작업/결과</code>에 쌓이고, 사진을 더 넣으면 새 사진만 이어서 읽습니다.</p>
+<h3>투구 종류만 필요하면</h3><p>"투구만 읽어줘"라고 하면 이름과 타석 결과는 묻지 않아 확인할 칸이 줄어듭니다. 투구 하나가 한 줄인 <code>투구.csv</code>가 나옵니다.</p>
+<h3>이미 있는 경기 기록과 맞춰 봅니다</h3><p>투수별 투구수나 이닝별 득점 자료가 있으면 읽은 값과 비교합니다. 안 맞는 투수의 칸은 다시 확인하고, 끝까지 안 풀린 것은 <code>고객사확인.csv</code>에 모읍니다. <a href="https://github.com/gapglint/kbo-scorebook-reader#이미-있는-경기-기록과-맞춰-보기">자료 만드는 법</a></p>
 <h3>고칠수록 배웁니다</h3><p>사람이 검수를 마친 기록지가 5장 이상 모이면 "학습시켜줘"라고 하세요. 그 컴퓨터 안에서 20~30분 추가 학습하고, 따로 떼어 둔 기록지로 채점해 점수가 올랐을 때만 새 모델로 바꿉니다.</p>
 <p>AI 없이 쓰려면 <code>./run.sh --review</code>(윈도우는 <code>run.bat --review</code>)를 실행합니다. 이때는 애매한 칸을 모두 사람이 고릅니다.</p></section>
 
@@ -106,7 +117,7 @@ claude        <span class="soft"># 또는 codex</span>
 <div class="miss"><div class="pic" id="mp"></div><div><h3>둘이 같이 틀릴 수도 있습니다</h3>
 <p>볼이 네 개인데 모델과 AI가 똑같이 세 개로 읽은 칸입니다. 마지막 볼이 타격 표시와 겹쳐 있습니다. 답이 같으면 확정하므로 이런 칸은 사람에게 오지 않습니다.</p>
 <p>중요한 기록은 투수 기록표의 투구수와 맞는지 확인하고, 확정된 칸도 일부를 뽑아 원본과 대조하세요.</p></div></div>
-<ul><li>한자로 쓴 이름은 아직 읽지 못합니다.</li><li>윈도우에서는 아직 시험하지 못했습니다.</li></ul></section>
+<ul><li>한자로 쓴 이름은 아직 읽지 못합니다. 투구 판독에는 영향이 없습니다.</li><li>윈도우에서는 아직 시험하지 못했습니다.</li></ul></section>
 </main>
 <footer><div class="w">gapglint · Sumi Lab. KBO 공식 프로그램이 아닙니다.</div></footer>
 <script>
