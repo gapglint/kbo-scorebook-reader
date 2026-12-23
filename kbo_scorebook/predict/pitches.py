@@ -204,16 +204,24 @@ def read_pitches(grid, results=None, model=None):
     return out
 
 
-def in_order(grid, readings, pas, model=None):
+def from_text(s):
+    """text의 반대. 뒤에 ?가 있으면 확인이 필요한 칸"""
+    words = s.split()
+    out = [{"kind": w.rstrip("-"), "running": w.endswith("-")} for w in words if w != "?"]
+    return {"pitches": out, "count": sum(p["kind"] in P.PITCHES for p in out), "unsure": "?" in words}
+
+
+def in_order(grid, readings, pas, model=None, read=None):
     """투구가 있거나 투수가 바뀐 칸을 경기 순서대로. 타석이 끝나지 않은 칸(주자 아웃으로 이닝 종료 등)도 넣는다."""
     inning, due = {p.column: p.inning for p in pas}, {}
     for p in pas:
         due.setdefault(p.column, p.slot)
     results = {(c, int(r[1:]) - 1): v.get("result") if v.get("pa") else None
                for c, reading in readings for r, v in reading["cells"].items()}
+    read = read_pitches(grid, results, model) if read is None else read
     n = len(grid.rows)
     rows = [{"inning": inning[c], "column": c, "slot": r + 1, "result": results.get((c, r)), "text": text(v), **v}
-            for (c, r), v in read_pitches(grid, results, model).items() if c in inning and (v["pitches"] or results.get((c, r)))]
+            for (c, r), v in read.items() if c in inning and (v["pitches"] or results.get((c, r)))]
     return sorted(rows, key=lambda q: (q["inning"], q["column"], (q["slot"] - due[q["column"]]) % n))
 
 

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>기록지 검수</title>
+<style>
+:root{--ink:#1d2733;--soft:#5c6b7a;--line:#d5dce3;--paper:#f4f6f8;--card:#fff;--go:#1660a8;--ok:#1e7a46}
+@media(prefers-color-scheme:dark){:root{--ink:#e6ebf0;--soft:#9cabb9;--line:#38434e;--paper:#161b21;--card:#20272f;--go:#6db0f2;--ok:#66c991}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 "Malgun Gothic","Apple SD Gothic Neo",sans-serif}
+header{display:flex;gap:16px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+header b{font-size:18px}progress{flex:1;height:8px;accent-color:var(--go)}
+main{display:grid;grid-template-columns:minmax(280px,1fr) minmax(340px,480px);gap:24px;max-width:1200px;margin:24px auto;padding:0 20px}
+figure{margin:0;background:#fff;border:1px solid var(--line);display:flex;justify-content:center;align-items:center;min-height:320px;padding:12px}
+figure img{max-width:100%;max-height:72vh}h1{font-size:22px;margin:0}p{margin:4px 0;color:var(--soft)}
+button,select,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 14px;min-height:44px}
+button{cursor:pointer}button:hover{border-color:var(--go)}:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+.read{display:grid;gap:8px;margin:16px 0}.read button{text-align:left;display:flex;justify-content:space-between;gap:12px}
+.read span{color:var(--soft);white-space:nowrap}.read strong{font-family:Consolas,monospace;font-size:18px;overflow-wrap:anywhere}
+.keys{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.keys button{min-width:48px;padding:8px}
+.row{display:flex;gap:8px}.row input,.row select{flex:1;min-width:0}.go{background:var(--go);color:var(--card);border-color:var(--go)}
+nav{display:flex;gap:8px;margin-top:20px}nav button{flex:1}#msg{min-height:24px;color:var(--ok)}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+</style></head><body>
+<header><b>기록지 검수</b><progress id="bar" value="0" max="1"></progress><span id="count"></span></header>
+<main id="main"></main>
+<script>
+const T="__TOKEN__",H={"X-Token":T},$=s=>document.querySelector(s);
+const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+const KEYS=[["S","○ 스트라이크"],["W","⊖ 헛스윙"],["F","△ 파울"],["B","∖ 볼"],["H","θ 타격"],["C","투수 교체"],["-","가로선"],["X","고의4구"],["BW","번트 헛스윙"],["BF","번트 파울"],["V","시간 위반"],["P1","견제 1루"],["P2","견제 2루"],["P3","견제 3루"]];
+let items=[],at=0;
+const name=(q,v)=>v==null?"묻지 않음":v==="?"?"모르겠음":v===""?"(투구 없음)":q.choices?.[v]??v;
+async function send(value){const q=items[at];
+  const r=await fetch("/answer",{method:"POST",headers:H,body:JSON.stringify({id:q.id,value})}),v=await r.json();
+  if(!r.ok){$("#msg").textContent=v.error||"저장하지 못했습니다";return}
+  q.human=v.value;const n=items.findIndex((x,i)=>i>at&&x.human==null),m=items.findIndex(x=>x.human==null);
+  at=n>=0?n:m>=0?m:at;draw(n<0&&m<0?"모두 확인했습니다. 창을 닫아도 됩니다.":"")}
+function draw(msg=""){
+  const done=items.filter(q=>q.human!=null).length;$("#bar").max=items.length||1;$("#bar").value=done;$("#count").textContent=`${done} / ${items.length}`;
+  if(!items.length){$("#main").replaceChildren(el("h1",{textContent:"확인할 칸이 없습니다"}));return}
+  const q=items[at],[a,b]=q.kind==="기록표"?[`${+q.key+1}번째 투수`,""]:q.key.split("-");
+  const put=el("div",{className:"row"});let box;
+  if(q.choices){box=el("select",{ariaLabel:"직접 고르기"},...Object.entries(q.choices).map(([v,t])=>el("option",{value:v,textContent:t})));box.value=q.human??q.model}
+  else box=el("input",{ariaLabel:"직접 입력",value:q.human&&q.human!=="?"?q.human:q.model==="?"?"":q.model,autocomplete:"off",spellcheck:false,onkeydown:e=>{if(e.key==="Enter")send(box.value)}});
+  put.append(box,el("button",{className:"go",textContent:"이 값으로 확정",onclick:()=>send(box.value)}));
+  const keys=el("div",{className:"keys"});
+  if(q.field==="strip"){for(const [k,t] of KEYS)keys.append(el("button",{textContent:k,title:t,onclick:()=>{box.value=k==="-"?box.value.trimEnd()+"-":(box.value.trimEnd()+" "+k).trim()}}));
+    keys.append(el("button",{textContent:"지우기",onclick:()=>{box.value=box.value.trim().split(" ").slice(0,-1).join(" ")}}))}
+  const read=el("div",{className:"read"});
+  for(const [w,v,n] of [["모델",q.model,1],["AI",q.ai,2]])read.append(el("button",{disabled:v==null||v==="?",onclick:()=>send(v)},el("strong",{textContent:name(q,v)}),el("span",{textContent:`${w} (${n})`})));
+  $("#main").replaceChildren(el("figure",{},el("img",{alt:"원본 칸",src:"/image/"+encodeURIComponent(q.id)+"/"+T})),
+   el("section",{},el("h1",{textContent:q.title}),el("p",{textContent:q.kind==="기록표"?`${q.game} · ${a}`:`${q.game} · ${a}번째 열 ${b}번 타자`}),
+    q.human!=null?el("p",{textContent:"확정한 값: "+name(q,q.human)}):"",read,keys,put,
+    el("nav",{},el("button",{textContent:"← 앞",disabled:!at,onclick:()=>{at--;draw()}}),el("button",{textContent:"모르겠음",onclick:()=>send("?")}),el("button",{textContent:"뒤 →",disabled:at>=items.length-1,onclick:()=>{at++;draw()}})),
+    el("p",{id:"msg",role:"status",textContent:msg})))}
+document.addEventListener("keydown",e=>{if(/INPUT|SELECT/.test(e.target.tagName)||!items.length)return;const q=items[at];
+  if(e.key==="1"&&q.model!=="?")send(q.model);if(e.key==="2"&&q.ai!=null&&q.ai!=="?")send(q.ai);if(e.key==="ArrowRight"&&at<items.length-1){at++;draw()}if(e.key==="ArrowLeft"&&at){at--;draw()}});
+fetch("/items",{headers:H}).then(r=>r.json()).then(v=>{items=v;at=Math.max(0,items.findIndex(q=>q.human==null));draw()});
+</script></body></html>

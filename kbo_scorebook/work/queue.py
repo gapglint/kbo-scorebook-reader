@@ -1,0 +1,108 @@
+"""애매한 항목의 목록. 항목 하나 = 칸 하나의 값 하나.
+
+모델과 AI가 따로 읽은 값이 같으면 확정하고, 다르면 사람이 정한다. 사람의 값이 늘 우선한다.
+"""
+import json
+from pathlib import Path
+
+from ..core import labels, pitches as P
+
+UNKNOWN = "?"
+MOVES = ("second", "third", "home")
+RESULT = ("out", "strikeout", "single", "double", "triple", "home_run", "walk", "intentional_walk", "hit_by_pitch", "error", "fielders_choice",
+          "interference", "sac_bunt", "sac_fly", "strikeout_reached")
+KOREAN = {"strip": "투구", "result": "타석 결과", "center": "가운데 표시", "second": "2루 진루", "third": "3루 진루", "home": "홈 진루", "name": "이름"}
+
+
+def move_text(v):
+    """진루 라벨 -> 'rbi 4', 'steal', 'none'"""
+    return "none" if not v else v["how"] + (f" {v['by']}" if v.get("by") else "")
+
+
+def move_label(s):
+    how, _, by = s.partition(" ")
+    return None if how == "none" else {"how": how, "by": int(by) if by else None}
+
+
+def clean(field, v):
+    """답을 견줄 수 있는 모양으로 맞춘다. 형식에 맞지 않으면 '?'"""
+    s = " ".join(str(v if v is not None else "none").split())
+    if UNKNOWN in s:
+        return UNKNOWN
+    if field == "strip":
+        words = s.upper().split() if s not in ("none", "") else []
+        return " ".join(words) if all(w.rstrip("-") in P.NAMES and w.count("-") <= 1 for w in words) else UNKNOWN
+    if field == "result":
+        return s if s in RESULT else UNKNOWN
+    if field == "center":
+        return s if s in labels.CENTER else UNKNOWN
+    if field in MOVES:
+        how, _, by = s.partition(" ")
+        ok = how in labels.HOW and (not by or by.isdigit() and 1 <= int(by) <= 9)
+        return (f"{how} {by}" if by and how in labels.BY_HOW else how) if ok else UNKNOWN
+    if field == "name":
+        return "".join(s.split())
+    return str(int(s)) if s.isdigit() else UNKNOWN
+
+
+def make(game, d):
+    """초벌 라벨 -> 물어볼 항목들. 확실한 값은 묻지 않는다."""
+    out = []
+
+    def add(kind, key, field, value):
+        out.append({"id": f"{game}|{kind}|{key}|{field}", "kind": kind, "key": key, "field": field, "model": clean(field, value), "ai": None,
+                    "human": None})
+    for k, v in d["pitches"].items():
+        if "?" in v.split():
+            add("투구", k, "strip", " ".join(w for w in v.split() if w != "?"))
+    for c, r in d["columns"].items():
+        for row, v in r["cells"].items():
+            for f in v.get("unsure", ()) if v.get("pa") else ():
+                add("타석", f"{c}-{row[1:]}", f, move_text(v.get(f)) if f in MOVES else v.get(f))
+    for q in d["pitchers"]:
+        for f in q["unsure"]:
+            add("기록표", str(q["row"]), f, q[f])
+    return out
+
+
+def settled(q):
+    """(정해진 값, 누가 정했는지) 또는 (None, None)"""
+    if q["human"] is not None:
+        return (None, None) if q["human"] == UNKNOWN else (q["human"], "사람")
+    if q["ai"] is not None and q["ai"] != UNKNOWN and q["ai"] == q["model"]:
+        return q["model"], "모델과 AI 일치"
+    return None, None
+
+
+def apply(d, items):
+    """정해진 값을 라벨에 넣는다. 못 정한 값은 모델의 값과 확인 표시가 그대로 남는다."""
+    d = json.loads(json.dumps(d))
+    for q in items:
+        value, who = settled(q)
+        if who is None:
+            continue
+        if q["kind"] == "투구":
+            d["pitches"][q["key"]] = value
+        elif q["kind"] == "타석":
+            c, r = q["key"].split("-")
+            cell = d["columns"][c]["cells"]["r" + r]
+            cell[q["field"]] = move_label(value) if q["field"] in MOVES else None if value == "none" else value
+            cell["unsure"] = [f for f in cell["unsure"] if f != q["field"]]
+        else:
+            row = next(p for p in d["pitchers"] if str(p["row"]) == q["key"])
+            row[q["field"]] = value if q["field"] == "name" else int(value)
+            row["unsure"] = [f for f in row["unsure"] if f != q["field"]]
+    return d
+
+
+def load(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def save(path, data):
+    """쓰는 도중 꺼져도 앞 파일이 남게 한다."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    part.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    part.replace(path)
