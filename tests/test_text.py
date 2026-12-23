@@ -3,7 +3,8 @@ import unittest
 import numpy as np
 
 from kbo_scorebook.core import text as T
-from kbo_scorebook.predict import pitcher_table, text
+from kbo_scorebook.core.grid import paper
+from kbo_scorebook.predict import names, pitcher_table, text
 
 
 def picture(s, sure=.97, doubts=()):
@@ -39,6 +40,36 @@ class TextTest(unittest.TestCase):
 
     def test_numbers(self):
         self.assertEqual([text.number(picture(s))[0] for s in ("85", "7", ".", "100", "11")], ["85", "7", ".", "100", "11"])
+
+
+class NameTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.model = names.NameModel()
+
+    def picture(self, *readings):
+        """이름마다의 확률로 읽은 모델 출력"""
+        p = np.full((3 * 4 + 2, len(self.model.char) + 2000), 1e-7)
+        p[:, 0] = 1
+        for i in range(3):
+            p[4 * i + 2, 0] = 1e-7
+            for s, v in readings:
+                p[4 * i + 2, self.model.code[s[i]]] = v
+        return [np.log(p)]
+
+    def test_roster_settles_but_does_not_force(self):
+        q = self.picture(("홍길동", .3), ("홍길종", .6))
+        self.assertEqual(self.model.name(q)[0], "홍길종")
+        self.assertEqual(self.model.name(q, ("홍길동",))[0], "홍길동")
+        name, sure, _ = self.model.name(self.picture(("홍길동", .99)), ("김철수",))
+        self.assertEqual(name, "홍길동")
+        self.assertLess(sure, pitcher_table.SURE)  # 명단에 없으면 사람이 본다
+
+    def test_paper_brightness_equals_percentile(self):
+        r = np.random.default_rng(0)
+        for n in (7, 100, 40000):
+            a = r.integers(0, 256, n).astype(np.uint8)
+            self.assertAlmostEqual(paper(a), np.percentile(a, 80), places=6)
 
 
 class TableTest(unittest.TestCase):

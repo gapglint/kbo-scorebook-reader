@@ -7,12 +7,13 @@ import onnxruntime
 from ..core import text as T
 
 BASE_MODEL = Path(__file__).parents[1] / "models" / "text.onnx"
+THREADS = 0  # 모델 하나가 쓸 CPU 수. 0이면 모두. 여러 장을 동시에 읽을 때는 1
 SHIFTS = ((0, 0), (0, 4), (-2, 0), (2, 0))
 
 
 class TextModel:
     def __init__(self, path=None):
-        self.session = onnxruntime.InferenceSession(str(path or BASE_MODEL), providers=["CPUExecutionProvider"])
+        self.session = session(path or BASE_MODEL)
 
     def logp(self, cells):
         """(칸, 시간, 글자) 로그 확률. 조금씩 밀어 읽고 평균 낸다."""
@@ -24,6 +25,12 @@ class TextModel:
             p = e / e.sum(axis=2, keepdims=True)
             out = out + np.roll(p, -dx // 4, 1)
         return np.log(np.maximum(out / len(SHIFTS), 1e-8))
+
+
+def session(path):
+    o = onnxruntime.SessionOptions()
+    o.intra_op_num_threads = THREADS
+    return onnxruntime.InferenceSession(str(path), o, providers=["CPUExecutionProvider"])
 
 
 def likelihood(logp, code):
@@ -47,8 +54,9 @@ def likelihood(logp, code):
 def _beam(logp, follow, end, width=24):
     """follow(앞 글자들) -> 다음에 올 수 있는 번호들. [(글자 번호들, 로그 확률)] 좋은 순서"""
     beam = {(): (0.0, -np.inf)}
+    allowed = {}
     for row in logp:
-        new = {}
+        new, near = {}, set(np.nonzero(row > -12)[0].tolist())
 
         def add(k, blank, score):
             b, n = new.get(k, (-np.inf, -np.inf))
@@ -58,8 +66,10 @@ def _beam(logp, follow, end, width=24):
             add(k, True, both + row[0])
             if k:
                 add(k, False, n + row[k[-1]])
-            for c in follow(k):
-                if row[c] > -12:
+            if k not in allowed:
+                allowed[k] = follow(k)
+            for c in allowed[k]:
+                if c in near:
                     add(k + (c,), False, (b if k and c == k[-1] else both) + row[c])
         beam = dict(sorted(new.items(), key=lambda q: -np.logaddexp(*q[1]))[:width])
     out = [(k, float(np.logaddexp(*v))) for k, v in beam.items() if end(k)]

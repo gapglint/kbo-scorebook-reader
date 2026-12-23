@@ -3,9 +3,9 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import onnxruntime
 
 from ..core import pitches as P
+from .text import session
 
 BASE_MODEL = Path(__file__).parents[1] / "models" / "pitches.onnx"
 CHANGE_MODEL = BASE_MODEL.with_name("change.onnx")
@@ -21,7 +21,7 @@ BREAK = np.log(.04)
 
 class PitchModel:
     def __init__(self, path=None):
-        self.session = onnxruntime.InferenceSession(str(path or BASE_MODEL), providers=["CPUExecutionProvider"])
+        self.session = session(path or BASE_MODEL)
 
     def maps(self, inputs):
         x, out = np.asarray(inputs), 0
@@ -35,7 +35,7 @@ class ChangeModel:
     """투수 교체선을 모양으로 찾는다. 흑백 기록지처럼 색으로 가릴 수 없거나 타석 도중에 바뀐 경우에 쓴다."""
 
     def __init__(self, path=None):
-        self.session = onnxruntime.InferenceSession(str(path or CHANGE_MODEL), providers=["CPUExecutionProvider"])
+        self.session = session(path or CHANGE_MODEL)
 
     def probs(self, inputs):
         """(칸마다 새 타자부터 바뀌었을 확률, [(타석 도중에 바뀌었을 확률, 가로지른 높이)])"""
@@ -183,14 +183,16 @@ def text(cell):
     return " ".join(p["kind"] + ("-" if p["running"] else "") for p in cell["pitches"])
 
 
-def read_pitches(grid, results=None, model=None):
-    """{(열, 행): decode 결과}. results: {(열, 행): 타석 결과}"""
+def read_pitches(grid, results=None, model=None, cols=None):
+    """{(열, 행): decode 결과}. results: {(열, 행): 타석 결과}. cols: 읽을 열(기본: 모두)"""
     model, inputs = model or PitchModel(), P.strip_inputs(grid)
-    keys = list(inputs)
-    maps = model.maps(np.stack([inputs[k] for k in keys]))
+    keys = [k for k in inputs if cols is None or k[0] in cols]
+    if not keys:
+        return {}
     x = np.stack([inputs[k] for k in keys])
+    maps = model.maps(x)
     top, mid = ChangeModel().probs(x) if CHANGE_MODEL.exists() else (np.zeros(len(x)), [(0.0, 0.0)] * len(x))
-    if not is_grey(x):  # 붉은 펜이 있으면 위쪽·왼쪽 교체선은 색으로 찾는 쪽이 확실하다
+    if not is_grey(inputs.values()):  # 붉은 펜이 있으면 위쪽·왼쪽 교체선은 색으로 찾는 쪽이 확실하다
         top = [float(red_change(v)) for v in x]
     out = {}
     for k, m, p, (q, y) in zip(keys, maps, top, mid):
@@ -212,14 +214,14 @@ def from_text(s):
 
 
 def in_order(grid, readings, pas, model=None, read=None):
-    """투구가 있거나 투수가 바뀐 칸을 경기 순서대로. 타석이 끝나지 않은 칸(주자 아웃으로 이닝 종료 등)도 넣는다."""
+    """투구가 있거나 투수가 바뀐 칸을 경기 순서대로. read를 주면 grid는 없어도 된다. 타석이 끝나지 않은 칸(주자 아웃으로 이닝 종료 등)도 넣는다."""
     inning, due = {p.column: p.inning for p in pas}, {}
     for p in pas:
         due.setdefault(p.column, p.slot)
     results = {(c, int(r[1:]) - 1): v.get("result") if v.get("pa") else None
                for c, reading in readings for r, v in reading["cells"].items()}
-    read = read_pitches(grid, results, model) if read is None else read
-    n = len(grid.rows)
+    read = read_pitches(grid, results, model, set(inning)) if read is None else read
+    n = len(grid.rows) if grid else max((len(r["cells"]) for _, r in readings), default=1)
     rows = [{"inning": inning[c], "column": c, "slot": r + 1, "result": results.get((c, r)), "text": text(v), **v}
             for (c, r), v in read.items() if c in inning and (v["pitches"] or results.get((c, r)))]
     return sorted(rows, key=lambda q: (q["inning"], q["column"], (q["slot"] - due[q["column"]]) % n))

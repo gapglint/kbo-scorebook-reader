@@ -2,7 +2,7 @@
 import numpy as np
 
 from ..core import pitcher_table, text as T
-from . import text
+from . import names, text
 
 SURE = .8
 # 한 투수에게 드물게 생기는 기록은 하나 늘 때마다 이만큼(로그 확률) 덜 믿는다
@@ -19,11 +19,11 @@ def _value(s):
     return int(s) if s else 0
 
 
-def _candidates(logp, key):
+def _candidates(found, key):
     """[(값, 로그 확률)]. 같은 값('.', '0', 빈칸)은 합친다."""
     top = {"third": 2, "ip": 15, "pitches": 200, "batters": 60}.get(key, 40)
     best = {}
-    for s, v in text.numbers(logp):
+    for s, v in found:
         n = _value(s)
         if n <= top:
             best[n] = np.logaddexp(best.get(n, -np.inf), v - RARE.get(key, 0) * n)
@@ -81,13 +81,15 @@ def read_table(grid, roster=(), model=None):
     if table is None:
         return None
     model, out = model or text.TextModel(), []
-    logp = {k: model.logp(T.column_inputs(table.image, x, table.rows)) for k, x in table.cols.items()}
+    logp = {k: model.logp(T.column_inputs(table.image, x, table.rows)) for k, x in table.cols.items() if k != "name"}
+    reader, inks = names.NameModel(), names.cells(table.image, table.cols["name"], table.rows)
     for i in range(len(table.rows)):
-        name, sure, others = text.name(logp["name"][i], roster)
-        cand = {k: _candidates(logp[k][i], k) for k in NUMBERS if k in logp}
+        found = {k: text.numbers(logp[k][i]) for k in NUMBERS if k in logp}
+        cand = {k: _candidates(f, k) for k, f in found.items()}
         value, balanced = _settle(cand)
-        if sum(text.number(logp[k][i])[0] != "" for k in cand) < len(cand) / 3 or value["batters"] == value["pitches"] == 0:
+        if sum(f[0][0] != "" for f in found.values()) < len(cand) / 3 or value["batters"] == value["pitches"] == 0:
             continue  # 빈 줄. 윗줄 글씨의 꼬리만 내려왔거나 아직 정리하지 않은 투수다
+        name, sure, others = ("", 0.0, []) if inks[i] is None else reader.name(reader.logps(inks[i]), roster)
         unsure = [k for k, c in cand.items() if value[k] != c[0][0] or np.exp(c[0][1]) < SURE]
         if not balanced:
             unsure.append("batters")

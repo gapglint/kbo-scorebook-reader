@@ -31,6 +31,10 @@ def crop(g, kind, key, field=None, table=None, height=520):
     return _cut(g.image, x0 - .05 * w, y0 - .08 * h, x1 + .05 * w, y1 + .08 * h, (y0 - .02 * h, y1 + .02 * h), height)
 
 
+def tile(folder, kind, key, field):
+    return folder / "칸" / ("-".join(str(v) for v in (kind, key, field) if v) + ".png")
+
+
 def sheet(tiles, across):
     """[(제목, 그림)] -> 제목을 붙인 한 장"""
     w, h = max(t.shape[1] for _, t in tiles), max(t.shape[0] for _, t in tiles)

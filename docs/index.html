@@ -61,7 +61,7 @@ footer{border-top:2px solid var(--print);padding:28px 0 48px;font-size:14px;colo
 
 <section><h2>사람은 애매한 칸만 봅니다</h2>
 <p>2023년 기록지 2장으로 끝까지 돌려 본 결과입니다. 확실하다고 본 칸은 묻지 않고, 애매한 항목만 세 단계를 거칩니다.</p>
-<div class="steps"><div><h3>모델이 읽음</h3><strong>117개</strong><p class="soft">그래픽카드 없이 1장에 10초쯤. 애매하다고 표시한 항목 수입니다.</p></div>
+<div class="steps"><div><h3>모델이 읽음</h3><strong>117개</strong><p class="soft">그래픽카드 없이, 여러 장이면 1장에 2~3초꼴(CPU 4개). 애매하다고 표시한 항목 수입니다.</p></div>
 <div><h3>AI가 따로 읽음</h3><strong>70개</strong><p class="soft">모델의 답을 모르는 채로 읽고, 같으면 확정합니다. 정답을 아는 56개는 모두 맞았습니다.</p></div>
 <div><h3>사람이 고름</h3><strong>47개</strong><p class="soft">둘이 다르거나 AI도 모르겠다고 한 항목입니다. 원본을 보며 화면에서 고릅니다.</p></div></div></section>
 
@@ -69,10 +69,10 @@ footer{border-top:2px solid var(--print);padding:28px 0 48px;font-size:14px;colo
 <p>저장소에 딸린 연습용 기록지입니다. 경기와 이름은 지어냈고, 용지와 글씨는 프로그램이 그렸습니다. 누르면 크게 볼 수 있습니다.</p>
 <a class="sheet" href="practice.jpg"><img src="practice.jpg" width="2000" height="1424" loading="lazy" alt="연습용이라고 크게 적힌 야구 기록지. 아홉 이닝의 투구와 타석 기록, 투수 세 명의 기록표가 채워져 있다"></a>
 <div class="t"><table><tr><th>읽은 결과</th><th>첫 투수</th><th>둘째 투수</th><th>셋째 투수</th></tr>
-<tr><td>이름</td><td>홍길동</td><td>김연승 <span style="color:var(--red)">✕</span></td><td>박건보 <span style="color:var(--red)">✕</span></td></tr>
+<tr><td>이름</td><td>공길동 <span style="color:var(--red)">✕</span></td><td>김연습</td><td>박건본 <span style="color:var(--red)">✕</span></td></tr>
 <tr><td>투구수</td><td class="n">92</td><td class="n">55</td><td class="n">31</td></tr>
 <tr><td>상대한 타자</td><td class="n">22</td><td class="n">13</td><td class="n">10</td></tr></table></div>
-<p>투수별 투구수가 <a href="https://github.com/gapglint/kbo-scorebook-reader/blob/main/연습/정답.txt">정답</a>과 같습니다. 이름은 둘을 틀렸습니다(김연습, 박견본). 선수 명단을 넣어 두지 않으면 이름은 자주 틀립니다.</p>
+<p>투수별 투구수가 <a href="https://github.com/gapglint/kbo-scorebook-reader/blob/main/연습/정답.txt">정답</a>과 같습니다. 이름은 둘을 틀렸습니다(홍길동, 박견본). 이 이름들은 사람 글씨가 아니라 프로그램이 획을 이어 그린 것입니다. 실제 기록지 2장에서는 투수 이름 8개를 모두 읽었습니다.</p>
 <p>투구가 잘 맞는 것은 모델이 배운 것과 같은 방식으로 그린 글씨이기 때문입니다. 실제 기록지의 정확도는 아래에 따로 적었습니다.</p>
 <p>설치한 뒤 AI에게 "연습용으로 해 봐"라고 하면 이 기록지로 직접 해 볼 수 있습니다.</p></section>
 
@@ -102,11 +102,11 @@ claude        <span class="soft"># 또는 codex</span>
 <tr><td>순서까지 맞은 투구</td><td class="n">259 / 265</td><td class="n">117 / 120</td></tr>
 <tr><td>타석 결과</td><td class="n">75 / 75</td><td class="n">32 / 32</td></tr>
 <tr><td>투수 교체 자리</td><td class="n">6 / 6</td><td class="n">3 / 3</td></tr></table></div>
-<p>이 3장은 학습에 넣지 않았지만, 프로그램을 고치면서 계속 보던 기록지입니다. 처음 보는 필체에서는 더 낮을 수 있습니다.</p>
+<p>정답은 AI가 원본을 확대해 보고 옮긴 것이라 실제보다 좋게 나왔을 수 있습니다. 이 3장은 학습에 넣지 않았지만, 프로그램을 고치면서 계속 보던 기록지입니다. 처음 보는 필체에서는 더 낮을 수 있습니다.</p>
 <div class="miss"><div class="pic" id="mp"></div><div><h3>둘이 같이 틀릴 수도 있습니다</h3>
 <p>볼이 네 개인데 모델과 AI가 똑같이 세 개로 읽은 칸입니다. 마지막 볼이 타격 표시와 겹쳐 있습니다. 답이 같으면 확정하므로 이런 칸은 사람에게 오지 않습니다.</p>
 <p>중요한 기록은 투수 기록표의 투구수와 맞는지 확인하고, 확정된 칸도 일부를 뽑아 원본과 대조하세요.</p></div></div>
-<ul><li>투수 이름은 명단이 없으면 자주 틀립니다.</li><li>한자로 쓴 이름은 아직 읽지 못합니다.</li><li>윈도우에서는 아직 시험하지 못했습니다.</li></ul></section>
+<ul><li>한자로 쓴 이름은 아직 읽지 못합니다.</li><li>윈도우에서는 아직 시험하지 못했습니다.</li></ul></section>
 </main>
 <footer><div class="w">gapglint · Sumi Lab. KBO 공식 프로그램이 아닙니다.</div></footer>
 <script>

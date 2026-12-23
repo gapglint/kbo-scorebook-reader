@@ -11,20 +11,9 @@ import argparse
 
 from .. import predict
 from ..__main__ import roster
-from ..core import grid, labels
-from ..train.label import IMAGES, extra
-from . import ask, learn, queue, result, review
+from ..train.label import IMAGES
+from . import ask, learn, queue, read, result, review
 from .desk import Desk
-
-
-def draft(path, out, names):
-    """사진 하나를 읽어 초벌 라벨과 물어볼 항목을 만든다."""
-    from ..predict import model
-    out.mkdir(parents=True, exist_ok=True)
-    g = grid.detect(path)
-    got = model.read_sheet(g)
-    labels.save_sheet(out / "초벌.json", path, [(c + 1, r) for c, r in got], "model", **extra(g, got, names))
-    queue.save(out / "항목.json", queue.make(path.stem, labels.load_sheet(out / "초벌.json")))
 
 
 def main():
@@ -40,6 +29,7 @@ def main():
     ap.add_argument("--quick", action="store_true", help="--learn이 끝까지 도는지만 본다")
     ap.add_argument("--roster", help="선수 명단(기본: 작업폴더/명단.txt)")
     ap.add_argument("--models", help="추가 학습한 모델 폴더(기본: 작업폴더/모델)")
+    ap.add_argument("--jobs", type=int, help="동시에 읽을 사진 수(기본: CPU 수). 메모리가 모자라면 줄인다")
     ap.add_argument("--port", type=int, default=8765, help="검수 화면 주소의 번호")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args()
@@ -69,13 +59,10 @@ def main():
     if len({p.stem for p in photos}) < len(photos):
         raise SystemExit("확장자만 다른 같은 이름의 사진이 있습니다. 이름을 바꿔 주세요")
     failed = []
-    for p in photos:
-        try:
-            if not (check / p.stem / "항목.json").exists():
-                print(f"읽는 중: {p.name}", flush=True)
-                draft(p, check / p.stem, names)
-        except grid.GridError as e:
-            failed.append([p.stem, "읽지 못함", "", "", "", "", "", "", str(e)])
+    for p, e in read.read_all([p for p in photos if not (check / p.stem / "항목.json").exists()], check, names, models, a.jobs,
+                              (a.ai_names, tuple(a.only)) if a.ai or a.ask_only else None):
+        if e:
+            failed.append([p.stem, "읽지 못함", "", "", "", "", "", "", e])
             print(f"읽지 못함: {p.name}: {e}")
     games = desk.games()
     asks = check / "AI"

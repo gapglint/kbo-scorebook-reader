@@ -7,6 +7,8 @@
 import cv2
 import numpy as np
 
+from .grid import brightest, paper
+
 SIZE = 200
 LINE, NO_LINE = 0.8, 0.65  # 이상이면 선 있음, 미만이면 없음, 사이는 사람이 확인
 HITS = ("single", "double", "triple")
@@ -16,10 +18,11 @@ def _cell(grid, col, row):
     x0, x1 = grid.cols[col]
     y0, y1 = grid.rows[row]
     x0 += round(grid.strip * (x1 - x0))
-    c = cv2.resize(grid.image[y0:y1, x0:x1], (SIZE, SIZE), interpolation=cv2.INTER_AREA).astype(int)
-    grey = c.max(axis=2)
-    red = (c[..., 2] - c[..., :2].max(axis=2)) > 30  # 잔루 표시와 투수 교체선
-    value = grey / max(1.0, np.percentile(grey, 80))
+    c = cv2.resize(grid.image[y0:y1, x0:x1], (SIZE, SIZE), interpolation=cv2.INTER_AREA)
+    grey = brightest(c)
+    c = c.astype(int)
+    red = (c[..., 2] - np.maximum(c[..., 0], c[..., 1])) > 30  # 잔루 표시와 투수 교체선
+    value = grey / paper(grey)
     return np.where(red, 1.0, value).astype(np.float32)
 
 

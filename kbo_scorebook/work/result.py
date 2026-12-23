@@ -22,7 +22,7 @@ def _csv(path, head, rows):
         w.writerows([["'" + v if isinstance(v, str) and v.startswith(("=", "+", "-", "@")) else v for v in r] for r in rows])
 
 
-def write(folder, name, d, grid, items):
+def write(folder, name, d, items):
     """경기 하나의 결과를 쓰고 요약 한 줄을 돌려준다."""
     readings = [(int(c) - 1, r) for c, r in d["columns"].items()]
     pas = game.assemble(readings)
@@ -30,7 +30,7 @@ def write(folder, name, d, grid, items):
     for k, v in d["pitches"].items():
         c, r = map(int, k.split("-"))
         read[c - 1, r - 1] = pitches.from_text(v)
-    rows = pitches.in_order(grid, readings, pas, read=read)
+    rows = pitches.in_order(None, readings, pas, read=read)
     counted = pitches.by_pitcher(rows)
     left = [q for q in items if queue.settled(q)[1] is None]
     doubt = {(q["kind"], q["key"]) for q in left}

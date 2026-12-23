@@ -10,6 +10,9 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import cv2
+import numpy as np
+
 from ..core import grid, pitcher_table
 from . import crops, queue
 
@@ -60,6 +63,18 @@ def answers(folder):
     return out
 
 
+def _key(q):
+    """타석은 한 칸의 항목들을 한 그림에 함께 묻는다"""
+    return q["kind"], q["key"], None if q["kind"] == "타석" else q["field"]
+
+
+def cut(folder, g, items, names=False, kinds=tuple(ASK)):
+    """물어볼 칸을 미리 잘라 둔다. 사진을 읽을 때 하면 격자를 다시 찾지 않아도 된다."""
+    table = pitcher_table.find(g)
+    for k in {_key(q) for q in items if q["kind"] in kinds and (names or q["field"] != "name")}:
+        crops.write(crops.tile(folder, *k), crops.crop(g, *k, table, SIZE[k[0]][2]))
+
+
 def build(folder, games, names=False, kinds=tuple(ASK)):
     """아직 묻지 않은 항목으로 그림을 만들고, 답이 없는 그림들을 돌려준다. games: {경기: (사진, 항목들)}. 이름은 names=True일 때만 넣는다."""
     folder, todo = Path(folder), {}
@@ -68,26 +83,36 @@ def build(folder, games, names=False, kinds=tuple(ASK)):
     for game, (_, items) in games.items():
         for q in items:
             if q["ai"] is None and q["human"] is None and q["id"] not in asked and q["kind"] in kinds and (names or q["field"] != "name"):
-                # 타석은 한 칸의 항목들을 한 그림에 함께 묻는다
-                key = (q["kind"], game, q["key"], None if q["kind"] == "타석" else q["field"])
-                todo.setdefault(key, []).append(q)
+                kind, *rest = _key(q)
+                todo.setdefault((kind, game, *rest), []).append(q)
     number = max((int(n) for _, b in old for n in b["asked"]), default=0)
-    made, grids, tables = len(old), {}, {}
+    made, last, used = len(old), (None, None, None), []
     for kind, (size, across, height) in SIZE.items():
         mine = [(k, v) for k, v in todo.items() if k[0] == kind]
         for i in range(0, len(mine), size):
             tiles, asks = [], {}
             for (_, game, key, field), qs in mine[i:i + size]:
-                if game not in grids:
-                    grids[game] = grid.detect(games[game][0])
-                    tables[game] = pitcher_table.find(grids[game])
+                path = crops.tile(folder.parent / game, kind, key, field)
+                if path.exists():
+                    tile = cv2.imdecode(np.fromfile(str(path), np.uint8), 1)
+                    used.append(path)
+                else:
+                    if last[0] != game:
+                        g = grid.detect(games[game][0])
+                        last = game, g, pitcher_table.find(g)
+                    tile = crops.crop(last[1], kind, key, field, last[2], height)
                 number += 1
                 tag = "" if kind == "투구" else " " + " ".join(TAGS.get(q["field"], q["field"]) for q in qs)
-                tiles.append((f"#{number}{tag}", crops.crop(grids[game], kind, key, field, tables[game], height)))
+                tiles.append((f"#{number}{tag}", tile))
                 asks[number] = [q["id"] for q in qs]
             made += 1
             crops.write(folder / f"묶음{made:03d}.png", crops.sheet(tiles, across))
             queue.save(folder / f"묶음{made:03d}.목록.json", {"kind": kind, "asked": asks})
+    for path in used:
+        path.unlink()
+    for box in {path.parent for path in used}:
+        if not any(box.iterdir()):
+            box.rmdir()
     done = answers(folder)
     left = [(p.with_name(p.name.replace(".목록.json", ".png")), b) for p, b in _batches(folder) if any(int(n) not in done for n in b["asked"])]
     return [(p, b["kind"], [int(n) for n in b["asked"]]) for p, b in left]

@@ -36,6 +36,8 @@ class Desk:
     def grid(self, game):
         with self.lock:
             if game not in self.grids:
+                while len(self.grids) >= 4:  # 사진은 메모리를 많이 쓴다
+                    self.grids.pop(next(iter(self.grids)))
                 photo = next(p for p in self.photos() if p.stem == game)
                 self.grids[game] = grid.detect(photo)
             return self.grids[game]
@@ -49,7 +51,7 @@ class Desk:
         """정해진 값으로 결과와 학습 자료를 쓰고 요약 한 줄을 돌려준다."""
         items = self.items(game)
         d = queue.apply(labels.load_sheet(self.check / game / "초벌.json"), items)
-        line = result.write(self.out, game, d, self.grid(game), items)
+        line = result.write(self.out, game, d, items)
         done = all(q["human"] is not None or queue.settled(q)[1] for q in items)  # 사람도 모르는 값은 그 값만 학습에서 빠진다
         d.update(reviewed=done, labeler="model+ai+human" if any(q["ai"] for q in items) else "model+human")
         queue.save(self.study / f"{game}.json", d)

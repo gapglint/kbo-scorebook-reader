@@ -2,11 +2,11 @@
 from pathlib import Path
 
 import numpy as np
-import onnxruntime
 
 from ..core import cells, trace
 from ..core.labels import BASES, CENTER, HOW, NOT_PA, RESULT
 from . import rules
+from .text import session
 
 MODELS = Path(__file__).parents[1] / "models"
 BASE_MODEL = f"{MODELS / 'base.onnx'},{MODELS / 'base2.onnx'}"  # 따로 학습한 두 모델의 확률을 평균 낸다
@@ -23,7 +23,7 @@ def _softmax(z):
 class Model:
     def __init__(self, path=None):
         """path: 모델 파일. 쉼표로 여럿을 주면 함께 읽어 평균 낸다."""
-        self.sessions = [onnxruntime.InferenceSession(p, providers=["CPUExecutionProvider"]) for p in str(path or BASE_MODEL).split(",")]
+        self.sessions = [session(p) for p in str(path or BASE_MODEL).split(",")]
         self.names = [o.name for o in self.sessions[0].get_outputs()]
 
     def probs(self, inputs):

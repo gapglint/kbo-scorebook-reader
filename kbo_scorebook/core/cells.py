@@ -6,6 +6,8 @@
 import cv2
 import numpy as np
 
+from .grid import brightest, paper
+
 SIZE = 128
 MARGIN = 0.05  # 글씨가 칸 밖으로 조금 나가는 것을 담는다
 
@@ -17,10 +19,10 @@ def _raw(grid, col, row):
     mx, my = round((x1 - x0) * MARGIN), round((y1 - y0) * MARGIN)
     h, w = grid.image.shape[:2]
     c = grid.image[max(0, y0 - my):min(h, y1 + my), max(0, x0 - mx):min(w, x1 + mx)]
-    c = cv2.resize(c, (SIZE * 2, SIZE * 2), interpolation=cv2.INTER_AREA).astype(np.float32)
-    grey = c.max(axis=2)
-    red = np.clip((c[..., 2] - c[..., :2].max(axis=2) - 20) / 60, 0, 1)
-    value = np.where(red > 0.2, 1.0, grey / max(1.0, np.percentile(grey, 80)))
+    c = cv2.resize(c, (SIZE * 2, SIZE * 2), interpolation=cv2.INTER_AREA)
+    grey = brightest(c)
+    red = np.clip((c[..., 2].astype(np.float32) - np.maximum(c[..., 0], c[..., 1]) - 20) / 60, 0, 1)
+    value = np.where(red > 0.2, 1.0, grey.astype(np.float32) / paper(grey))
     return value, red
 
 

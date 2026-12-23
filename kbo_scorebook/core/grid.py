@@ -27,6 +27,20 @@ class Grid:
     strip: float = 0.22  # 열 너비에서 볼카운트란이 차지하는 비율
 
 
+def brightest(c):
+    """픽셀마다 가장 밝은 채널. 색이 있는 글씨는 옅어지고 검은 글씨만 남는다."""
+    b, g, r = cv2.split(c)
+    return cv2.max(cv2.max(b, g), r)
+
+
+def paper(grey):
+    """종이의 밝기: 0~255 정수 그림의 80% 지점. np.percentile(grey, 80)과 같은 값을 더 빨리 구한다."""
+    n = np.cumsum(np.bincount(grey.ravel(), minlength=256))
+    at = .8 * (grey.size - 1)
+    a, b = np.searchsorted(n, [int(at), min(int(at) + 1, grey.size - 1)], side="right")
+    return max(1.0, a + (b - a) * (at - int(at)))
+
+
 def _binary(gray):
     return cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C,
                                  cv2.THRESH_BINARY_INV, 31, 15)

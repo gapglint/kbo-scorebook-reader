@@ -6,6 +6,8 @@
 import cv2
 import numpy as np
 
+from .grid import brightest, paper
+
 HEIGHT, WIDTH = 192, 160
 STRIDE = 4      # 출력 지도 한 칸이 입력 몇 픽셀인지
 CHANGE_ROWS = HEIGHT // 8  # 타석 도중 교체선의 높이를 나누는 칸 수
@@ -36,10 +38,10 @@ def _raw(grid, col, row):
         m[:, 2] += m[:, :2] @ np.float32([a, b])
     else:
         part = grid.image
-    c = cv2.warpAffine(part, m, (WIDTH * 2, HEIGHT * 2), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
-    grey = c.max(axis=2)
-    red = np.clip((c[..., 2] - c[..., :2].max(axis=2) - 20) / 60, 0, 1)
-    return np.where(red > .2, 1.0, grey / max(1.0, np.percentile(grey, 80))), red, half * scale / 2
+    c = cv2.warpAffine(part, m, (WIDTH * 2, HEIGHT * 2), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    grey = brightest(c)
+    red = np.clip((c[..., 2].astype(np.float32) - np.maximum(c[..., 0], c[..., 1]) - 20) / 60, 0, 1)
+    return np.where(red > .2, 1.0, grey.astype(np.float32) / paper(grey)), red, half * scale / 2
 
 
 def strip_mask(half):
