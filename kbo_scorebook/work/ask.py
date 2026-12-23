@@ -71,7 +71,7 @@ def _key(q):
 def cut(folder, g, items, names=False, kinds=tuple(ASK)):
     """물어볼 칸을 미리 잘라 둔다. 사진을 읽을 때 하면 격자를 다시 찾지 않아도 된다."""
     table = pitcher_table.find(g)
-    for k in {_key(q) for q in items if q["kind"] in kinds and (names or q["field"] != "name")}:
+    for k in {_key(q) for q in items if q["kind"] in kinds and not q.get("ref") and (names or q["field"] != "name")}:
         crops.write(crops.tile(folder, *k), crops.crop(g, *k, table, SIZE[k[0]][2]))
 
 
@@ -82,7 +82,7 @@ def build(folder, games, names=False, kinds=tuple(ASK)):
     asked = {i for _, b in old for ids in b["asked"].values() for i in ids}
     for game, (_, items) in games.items():
         for q in items:
-            if q["ai"] is None and q["human"] is None and q["id"] not in asked and q["kind"] in kinds and (names or q["field"] != "name"):
+            if q["ai"] is None and q["human"] is None and not q.get("ref") and q["id"] not in asked and q["kind"] in kinds and (names or q["field"] != "name"):
                 kind, *rest = _key(q)
                 todo.setdefault((kind, game, *rest), []).append(q)
     number = max((int(n) for _, b in old for n in b["asked"]), default=0)

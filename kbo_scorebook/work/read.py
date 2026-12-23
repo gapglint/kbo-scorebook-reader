@@ -7,17 +7,22 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from .. import predict
 from ..core import grid, labels
 from ..train.label import extra
-from . import ask, queue
+from . import ask, compare, queue
 
 
-def draft(path, out, names, asks=None):
-    """사진 하나를 읽어 초벌 라벨과 물어볼 항목을 만든다. asks: AI에 물을 것이면 (이름도 물을지, 종류들)"""
+def draft(path, out, names, asks=None, ref=None, only=False):
+    """사진 하나를 읽어 초벌 라벨과 물어볼 항목을 만든다. asks: AI에 물을 것이면 (이름도 물을지, 종류들). ref: 이 경기의 기존 기록. only: 투구만 읽는다"""
     from ..predict import model
     out.mkdir(parents=True, exist_ok=True)
     g = grid.detect(path)
     got = model.read_sheet(g)
-    labels.save_sheet(out / "초벌.json", path, [(c + 1, r) for c, r in got], "model", **extra(g, got, names))
-    items = queue.make(path.stem, labels.load_sheet(out / "초벌.json"))
+    labels.save_sheet(out / "초벌.json", path, [(c + 1, r) for c, r in got], "model", **extra(g, got, compare.names(ref) or names, only))
+    d = labels.load_sheet(out / "초벌.json")
+    items = queue.make(path.stem, d)
+    if only:
+        items = [q for q in items if q["kind"] == "투구"]
+    if ref:
+        compare.check(d, items, ref, more=True)
     if asks:
         ask.cut(out, g, items, *asks)
     queue.save(out / "항목.json", items)
@@ -40,18 +45,18 @@ def _try(*job):
         return str(e)
 
 
-def read_all(photos, check, names, models, jobs, asks=None):
+def read_all(photos, check, names, models, jobs, asks=None, refs=None, only=False):
     """새 사진을 모두 읽는다. 읽은 것은 바로 저장하므로 멈췄다 다시 돌려도 이어서 한다. [(사진, 오류)]"""
     jobs = min(jobs or os.cpu_count() or 1, len(photos))
     if jobs <= 1:
         for p in photos:
             print(f"읽는 중: {p.name}", flush=True)
-            yield p, _try(p, check / p.stem, names, asks)
+            yield p, _try(p, check / p.stem, names, asks, (refs or {}).get(p.stem), only)
         return
     start = time.time()
     print(f"사진 {len(photos)}장을 {jobs}장씩 동시에 읽는 중", flush=True)
     with ProcessPoolExecutor(jobs, multiprocessing.get_context("spawn"), _alone, (models,)) as pool:
-        work = {pool.submit(_try, p, check / p.stem, names, asks): p for p in photos}
+        work = {pool.submit(_try, p, check / p.stem, names, asks, (refs or {}).get(p.stem), only): p for p in photos}
         for n, f in enumerate(as_completed(work), 1):
             yield work[f], f.result()
             if n % max(1, len(photos) // 20) == 0:

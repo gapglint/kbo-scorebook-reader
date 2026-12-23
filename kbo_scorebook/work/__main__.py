@@ -12,7 +12,7 @@ import argparse
 from .. import predict
 from ..__main__ import roster
 from ..train.label import IMAGES
-from . import ask, learn, queue, read, result, review
+from . import ask, compare, learn, queue, read, result, review
 from .desk import Desk
 
 
@@ -23,6 +23,7 @@ def main():
     ap.add_argument("--ai-names", action="store_true", help="투수 이름 칸도 AI에 보낸다(기본은 보내지 않음)")
     ap.add_argument("--ask-only", action="store_true", help="그림과 질문만 만든다. 켜 둔 AI가 직접 답할 때")
     ap.add_argument("--only", choices=list(ask.ASK), nargs="+", default=list(ask.ASK), help="AI에 물을 종류(기본: 모두). 나머지는 사람이 본다")
+    ap.add_argument("--pitches", action="store_true", help="투구 종류만 읽는다. 타석 결과와 투수 기록표는 묻지 않아 빠르고 검수할 것도 적다")
     ap.add_argument("--review", action="store_true", help="검수 화면을 연다")
     ap.add_argument("--left", action="store_true", help="검수할 것이 얼마나 쌓였는지만 본다")
     ap.add_argument("--learn", action="store_true", help="검수를 마친 기록지로 추가 학습한다")
@@ -60,7 +61,7 @@ def main():
         raise SystemExit("확장자만 다른 같은 이름의 사진이 있습니다. 이름을 바꿔 주세요")
     failed = []
     for p, e in read.read_all([p for p in photos if not (check / p.stem / "항목.json").exists()], check, names, models, a.jobs,
-                              (a.ai_names, tuple(a.only)) if a.ai or a.ask_only else None):
+                              (a.ai_names, tuple(a.only)) if a.ai or a.ask_only else None, desk.refs, a.pitches):
         if e:
             failed.append([p.stem, "읽지 못함", "", "", "", "", "", "", e])
             print(f"읽지 못함: {p.name}: {e}")
@@ -70,6 +71,7 @@ def main():
 
     def collect():
         ask.collect(asks, games)
+        compare.refresh(desk, games, desk.refs)
         for g, (_, items) in games.items():
             queue.save(check / g / "항목.json", items)
 
@@ -95,8 +97,12 @@ def main():
         for q in lines:
             print(f"{q[0]}: 투구 {q[3]} (투수별 {q[4]}) | 남은 항목 {q[7]}" + (f" | {q[8]}" if q[8] else ""))
         print(f"\n기록지 {len(lines)}장 | 확정: AI와 일치 {sum(q[5] for q in lines)}, 사람 {sum(q[6] for q in lines)}"
+              f", 기존 기록과 일치 {sum(q[9] for q in lines)}"
               f" | 검수할 항목 {sum(desk.waiting().values())}개\n결과: {out / '전체요약.csv'}")
 
+    if desk.refs:
+        lost = sorted(set(desk.refs) - {p.stem for p in photos})
+        print(f"기존 기록 {len(desk.refs)}경기" + (f" | 사진이 없는 경기 {len(lost)}: {', '.join(lost[:5])}" if lost else ""))
     wrap()
     if a.review:
         server = review.serve(desk, a.port, not a.no_browser)

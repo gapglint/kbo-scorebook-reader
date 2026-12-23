@@ -45,13 +45,16 @@ def clean(field, v):
     return str(int(s)) if s.isdigit() else UNKNOWN
 
 
+def item(game, kind, key, field, value):
+    return {"id": f"{game}|{kind}|{key}|{field}", "kind": kind, "key": key, "field": field, "model": clean(field, value), "ai": None, "human": None}
+
+
 def make(game, d):
     """초벌 라벨 -> 물어볼 항목들. 확실한 값은 묻지 않는다."""
     out = []
 
     def add(kind, key, field, value):
-        out.append({"id": f"{game}|{kind}|{key}|{field}", "kind": kind, "key": key, "field": field, "model": clean(field, value), "ai": None,
-                    "human": None})
+        out.append(item(game, kind, key, field, value))
     for k, v in d["pitches"].items():
         if "?" in v.split():
             add("투구", k, "strip", " ".join(w for w in v.split() if w != "?"))
@@ -71,6 +74,8 @@ def settled(q):
         return (None, None) if q["human"] == UNKNOWN else (q["human"], "사람")
     if q["ai"] is not None and q["ai"] != UNKNOWN and q["ai"] == q["model"]:
         return q["model"], "모델과 AI 일치"
+    if q.get("ref"):
+        return q["model"], "기존 기록과 일치"
     return None, None
 
 

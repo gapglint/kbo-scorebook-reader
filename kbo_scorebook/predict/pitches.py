@@ -67,6 +67,13 @@ def red_change(x):
     return top > .3 and side > .4
 
 
+def red_rows(x):
+    """투구란을 가로지르는 붉은 선이 있을 만한 높이(지도의 줄마다 참·거짓)"""
+    strip = x[1][:, x[2][0] > 0] > 70
+    wide = np.array([strip[max(0, y - 8):y + 8].any(axis=0).mean() for y in range(0, P.HEIGHT, P.STRIDE)])
+    return wide > .4
+
+
 def add_change(m, found):
     """투수 교체를 놓치지 않게, 교체선이 분명하면 칸 맨 위에 교체 표시를 더한다."""
     if found:
@@ -192,8 +199,14 @@ def read_pitches(grid, results=None, model=None, cols=None):
     x = np.stack([inputs[k] for k in keys])
     maps = model.maps(x)
     top, mid = ChangeModel().probs(x) if CHANGE_MODEL.exists() else (np.zeros(len(x)), [(0.0, 0.0)] * len(x))
-    if not is_grey(inputs.values()):  # 붉은 펜이 있으면 위쪽·왼쪽 교체선은 색으로 찾는 쪽이 확실하다
+    if not is_grey(inputs.values()):  # 붉은 펜이 있으면 교체선은 색으로 가리는 쪽이 확실하다. 검은 가로선은 주루다
         top = [float(red_change(v)) for v in x]
+        maps, c, upper = maps.copy(), P.NAMES.index("C"), max(2, P.HEIGHT // P.STRIDE // 12) + 3
+        for i, v in enumerate(x):
+            red = red_rows(v)
+            maps[i, c, upper:][~red[upper:]] *= .1
+            if mid[i][0] > .5 and not red[min(len(red) - 1, int(mid[i][1] // P.STRIDE))]:
+                mid[i] = (.5, mid[i][1])  # 교체로 세지 않고 확인 표시만 남긴다
     out = {}
     for k, m, p, (q, y) in zip(keys, maps, top, mid):
         result = (results or {}).get(k)

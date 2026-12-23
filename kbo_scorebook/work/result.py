@@ -22,8 +22,12 @@ def _csv(path, head, rows):
         w.writerows([["'" + v if isinstance(v, str) and v.startswith(("=", "+", "-", "@")) else v for v in r] for r in rows])
 
 
-def write(folder, name, d, items):
-    """경기 하나의 결과를 쓰고 요약 한 줄을 돌려준다."""
+KIND = {"S": "스트라이크", "W": "헛스윙", "F": "파울", "B": "볼", "H": "타격", "BW": "번트 헛스윙", "BF": "번트 파울", "V": "시간 위반 볼",
+        "X": "자동 고의4구", "P1": "1루 견제", "P2": "2루 견제", "P3": "3루 견제"}
+
+
+def write(folder, name, d, items, wrong=None):
+    """경기 하나의 결과를 쓰고 요약 한 줄을 돌려준다. wrong: 기존 기록과 다른 곳. 기존 기록이 없으면 None"""
     readings = [(int(c) - 1, r) for c, r in d["columns"].items()]
     pas = game.assemble(readings)
     read = {}
@@ -54,6 +58,20 @@ def write(folder, name, d, items):
            *(queue.move_text(d["columns"][str(q["column"] + 1)]["cells"].get(f"r{q['slot']}", {}).get(b)) for b in queue.MOVES),
            mark("투구", f"{q['column'] + 1}-{q['slot']}") or mark("타석", f"{q['column'] + 1}-{q['slot']}")]
           for q in rows for p in [cells.get((q["column"], q["slot"]))]])
+    balls = []
+    for q in rows:
+        key, who_, b, s, n = f"{q['column'] + 1}-{q['slot']}", int(who[q["column"], q["slot"]].split("→")[0]), 0, 0, 0
+        for p in q["pitches"]:
+            k = p["kind"]
+            if k == "C":
+                who_ += bool(n)  # 타석 도중 교체
+            elif k in KIND:
+                n += k in pitches.P.PITCHES
+                balls.append([name, q["inning"], q["slot"], who_, n if k in pitches.P.PITCHES else "", k, KIND[k], f"{b}-{s}",
+                              "주루" if p["running"] else "", mark("투구", key)])
+                b += k in ("B", "V")
+                s = min(2, s + 1) if k in ("F", "S", "W", "BW", "BF") else s
+    _balls[name] = balls
     head = ["순번", "이름", "시작", "투구란에서 센 투구수", "상대 타자", *pitches.P.PITCHES]
     _csv(folder / f"{name}-투수별투구수.csv", head,
          [[i + 1, names[i] if names else "", t["from"], t["pitches"], t["batters"], *t["kinds"].values()] for i, t in enumerate(counted)])
@@ -61,13 +79,28 @@ def write(folder, name, d, items):
     _csv(folder / f"{name}-투수기록표.csv", ["순번", "이름", *(pitcher_table.TITLES[k] for k in keys), "확인할 항목"],
          [[i + 1, t["name"], *(t.get(k, "") for k in keys), ", ".join("이름" if k == "name" else pitcher_table.TITLES[k] for k in t["unsure"])]
           for i, t in enumerate(table)])
-    notes = pitcher_table.check(table, counted) if table else ["투수 기록표를 읽지 못했습니다"]
+    notes = pitcher_table.check(table, counted) if table else [] if d.get("only") else ["투수 기록표를 읽지 못했습니다"]
     queue.save(folder / f"{name}.json", {"경기": name, "타석": rows, "투수별": counted, "투수기록표": table,
                                          "이닝별득점": game.line_score(pas), "사람이확인할항목": [q["id"] for q in left], "맞지않는곳": notes})
     done = [queue.settled(q)[1] for q in items]
-    return [name, "완료" if not left else "확인 필요", len(rows), sum(t["pitches"] for t in counted), " · ".join(str(t["pitches"]) for t in counted),
-            done.count("모델과 AI 일치"), done.count("사람"), len(left), " / ".join(notes)]
+    waiting = any(q["human"] is None for q in left)
+    unknown = [[name, f"{q['kind']} {q['key']}", queue.KOREAN.get(q["field"]) or pitcher_table.TITLES[q["field"]], q["model"], "", "사람도 읽지 못함"]
+               for q in left if q["human"] is not None]
+    asks = unknown + ([] if waiting else [[name, "기존 기록 대조", *v, "다시 봐도 기존 기록과 다름"] for v in wrong or ()])
+    _asks[name] = asks
+    state = "확인 필요" if waiting else "고객사 확인" if asks else "완료"
+    return [name, state, len(rows), sum(t["pitches"] for t in counted), " · ".join(str(t["pitches"]) for t in counted),
+            done.count("모델과 AI 일치"), done.count("사람"), sum(q["human"] is None for q in left), " / ".join(notes), done.count("기존 기록과 일치"),
+            "없음" if wrong is None else "모두 맞음" if not wrong else " / ".join(f"{a}: 읽은 값 {b}, 기존 {c}" for a, b, c in wrong)]
+
+
+_asks, _balls = {}, {}  # 경기마다 고객사에 물어볼 줄, 투구 한 개에 한 줄
 
 
 def summary(folder, lines):
-    _csv(Path(folder) / "전체요약.csv", ["경기", "상태", "칸", "투구수", "투수별 투구수", "AI와 일치해 확정", "사람이 확정", "남은 확인", "맞지 않는 곳"], lines)
+    _csv(Path(folder) / "투구.csv", ["경기", "이닝", "타순", "투수 순번", "몇 구째", "기호", "종류", "던지기 전 볼-스트라이크", "주루", "확인"],
+         [r for q in lines for r in _balls.get(q[0], ())])
+    asks = [r for q in lines for r in _asks.get(q[0], ())] + [[q[0], "사진 전체", "", "", "", q[8]] for q in lines if q[1] == "읽지 못함"]
+    _csv(Path(folder) / "고객사확인.csv", ["경기", "위치", "항목", "읽은 값", "기존 기록", "이유"], asks)
+    _csv(Path(folder) / "전체요약.csv", ["경기", "상태", "칸", "투구수", "투수별 투구수", "AI와 일치해 확정", "사람이 확정", "남은 확인", "맞지 않는 곳", "기존 기록과 맞아 확정",
+                                                 "기존 기록과 비교"], lines)
