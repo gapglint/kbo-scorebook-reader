@@ -4,6 +4,7 @@
   python -m kbo_scorebook.work --ask-only           애매한 칸을 모은 그림을 만들고 질문을 화면에 적는다. 켜 둔 AI가 보고 답.txt를 쓴다
   python -m kbo_scorebook.work --ai claude          켜 둔 AI 없이 로그인된 CLI를 부른다(claude, codex, gemini 또는 직접 쓴 명령)
   python -m kbo_scorebook.work --review             남은 칸을 사람이 화면에서 고른다
+  python -m kbo_scorebook.work --learn              고친 기록지로 추가 학습하고 나아졌으면 새 모델로 바꾼다
 """
 import argparse
 from pathlib import Path
@@ -12,7 +13,7 @@ from .. import predict
 from ..__main__ import roster
 from ..core import grid, labels
 from ..train.label import IMAGES, extra
-from . import ask, queue, result, review
+from . import ask, learn, queue, result, review
 
 
 def draft(path, out, names):
@@ -33,6 +34,8 @@ def main():
     ap.add_argument("--ask-only", action="store_true", help="그림과 질문만 만든다. 켜 둔 AI가 직접 답할 때")
     ap.add_argument("--only", choices=list(ask.ASK), nargs="+", default=list(ask.ASK), help="AI에 물을 종류(기본: 모두). 나머지는 사람이 본다")
     ap.add_argument("--review", action="store_true", help="검수 화면을 연다")
+    ap.add_argument("--learn", action="store_true", help="검수를 마친 기록지로 추가 학습한다")
+    ap.add_argument("--quick", action="store_true", help="--learn이 끝까지 도는지만 본다")
     ap.add_argument("--roster", help="선수 명단(기본: 작업폴더/명단.txt)")
     ap.add_argument("--models", help="추가 학습한 모델 폴더(기본: 작업폴더/모델)")
     ap.add_argument("--port", type=int, default=8765, help="검수 화면 주소의 번호")
@@ -42,13 +45,23 @@ def main():
     inbox, check, out, study = (root / n for n in ("넣기", "확인", "결과", "학습자료"))
     for p in (inbox, check, out, study):
         p.mkdir(parents=True, exist_ok=True)
+    if review.running(root, a.port, a.review and not a.no_browser):
+        if not a.review:
+            print("검수를 마친 뒤 다시 돌리세요")
+        return
     names = roster(a.roster or (root / "명단.txt" if (root / "명단.txt").exists() else None))
+    if a.learn:
+        learn.run(root, names, a.quick)
+        return
     models = a.models or (root / "모델" if (root / "모델").is_dir() else None)
     if models:
         print("추가 학습한 모델 사용:", ", ".join(predict.use(models)))
     photos = sorted(p for p in inbox.iterdir() if p.suffix.lower() in IMAGES)
+    other = [p.name for p in inbox.iterdir() if p.suffix.lower() not in (*IMAGES, ".txt") and not p.name.startswith(".")]
+    if other:
+        print(f"읽을 수 없는 파일: {', '.join(other)}. 사진 형식({' '.join(sorted(IMAGES))})으로 바꿔 넣으세요")
     if not photos:
-        print(f"{inbox} 에 기록지 사진을 넣고 다시 돌리세요")
+        print(f"여기에 기록지 사진을 넣고 다시 돌리세요: {inbox.resolve()}")
         return
     if len({p.stem for p in photos}) < len(photos):
         raise SystemExit("확장자만 다른 같은 이름의 사진이 있습니다. 이름을 바꿔 주세요")
@@ -71,7 +84,7 @@ def main():
         if game not in grids:
             grids[game] = grid.detect(photo)
         line = result.write(out, game, d, grids[game], items)
-        done = not any(queue.settled(q)[1] is None for q in items)
+        done = all(q["human"] is not None or queue.settled(q)[1] for q in items)  # 사람도 모르는 값은 그 값만 학습에서 빠진다
         d.update(reviewed=done, labeler="model+ai+human" if any(q["ai"] for q in items) else "model+human")
         queue.save(study / f"{game}.json", d)
         return line
@@ -100,12 +113,17 @@ def main():
     print(f"\n기록지 {len(lines)}장 | 확정: AI와 일치 {sum(q[5] for q in lines)}, 사람 {sum(q[6] for q in lines)} | 사람이 볼 항목 {left}개"
           f"\n결과: {out / '전체요약.csv'}")
     if a.review and games:
-        server = review.serve(games, settle, a.port, not a.no_browser)
+        server = review.serve(games, settle, root, a.port, not a.no_browser)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
-        result.summary(out, [settle(g) for g in games] + failed)
+        server.server_close()
+        lines = [settle(g) for g in games]
+        result.summary(out, lines + failed)
+        for q in lines:
+            print(f"{q[0]}: 투구 {q[3]} (투수별 {q[4]}) | 남은 항목 {q[7]}" + (f" | {q[8]}" if q[8] else ""))
+        print(f"검수를 마쳤습니다. 사람이 고른 항목 {sum(q[6] for q in lines)}개, 남은 항목 {sum(q[7] for q in lines)}개")
     elif left:
         print(f"남은 항목 확인: python -m kbo_scorebook.work {a.folder} --review")
 

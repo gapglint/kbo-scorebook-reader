@@ -18,7 +18,7 @@ button{cursor:pointer}button:hover{border-color:var(--go)}:focus-visible{outline
 nav{display:flex;gap:8px;margin-top:20px}nav button{flex:1}#msg{min-height:24px;color:var(--ok)}
 @media(max-width:800px){main{grid-template-columns:1fr}}
 </style></head><body>
-<header><b>기록지 검수</b><progress id="bar" value="0" max="1"></progress><span id="count"></span></header>
+<header><b>기록지 검수</b><progress id="bar" value="0" max="1"></progress><span id="count"></span><button id="end">검수 마치기</button></header>
 <main id="main"></main>
 <script>
 const T="__TOKEN__",H={"X-Token":T},$=s=>document.querySelector(s);
@@ -26,11 +26,16 @@ const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.ap
 const KEYS=[["S","○ 스트라이크"],["W","⊖ 헛스윙"],["F","△ 파울"],["B","∖ 볼"],["H","θ 타격"],["C","투수 교체"],["-","가로선"],["X","고의4구"],["BW","번트 헛스윙"],["BF","번트 파울"],["V","시간 위반"],["P1","견제 1루"],["P2","견제 2루"],["P3","견제 3루"]];
 let items=[],at=0;
 const name=(q,v)=>v==null?"묻지 않음":v==="?"?"모르겠음":v===""?"(투구 없음)":q.choices?.[v]??v;
-async function send(value){const q=items[at];
-  const r=await fetch("/answer",{method:"POST",headers:H,body:JSON.stringify({id:q.id,value})}),v=await r.json();
+const OFF="검수 프로그램이 꺼져 있습니다. 지금까지 고른 값은 저장돼 있습니다. AI에게 \"검수 이어서 할게\"라고 하거나 검수하기 파일을 더블클릭한 뒤 이 화면을 새로 고치세요.";
+let over=false;
+const stop=t=>{over=true;$("#end").disabled=true;$("#main").replaceChildren(el("section",{},el("h1",{textContent:t[0]}),el("p",{textContent:t[1]})))};
+$("#end").onclick=async()=>{const left=items.filter(q=>q.human==null).length;if(left&&!confirm(`아직 ${left}칸이 남았습니다. 지금 마칠까요? 나중에 이어서 할 수 있습니다.`))return;
+  try{await fetch("/finish",{method:"POST",headers:H,body:"{}"});stop(["검수를 마쳤습니다","고른 값을 저장했습니다. 이 창을 닫아도 됩니다."])}catch{stop(["연결이 끊겼습니다",OFF])}};
+async function send(value){const q=items[at];let r,v;
+  try{r=await fetch("/answer",{method:"POST",headers:H,body:JSON.stringify({id:q.id,value})});v=await r.json()}catch{$("#msg").textContent=OFF;return}
   if(!r.ok){$("#msg").textContent=v.error||"저장하지 못했습니다";return}
   q.human=v.value;const n=items.findIndex((x,i)=>i>at&&x.human==null),m=items.findIndex(x=>x.human==null);
-  at=n>=0?n:m>=0?m:at;draw(n<0&&m<0?"모두 확인했습니다. 창을 닫아도 됩니다.":"")}
+  at=n>=0?n:m>=0?m:at;draw(n<0&&m<0?"모두 확인했습니다. 오른쪽 위의 검수 마치기를 눌러 주세요.":"")}
 function draw(msg=""){
   const done=items.filter(q=>q.human!=null).length;$("#bar").max=items.length||1;$("#bar").value=done;$("#count").textContent=`${done} / ${items.length}`;
   if(!items.length){$("#main").replaceChildren(el("h1",{textContent:"확인할 칸이 없습니다"}));return}
@@ -49,7 +54,8 @@ function draw(msg=""){
     q.human!=null?el("p",{textContent:"확정한 값: "+name(q,q.human)}):"",read,keys,put,
     el("nav",{},el("button",{textContent:"← 앞",disabled:!at,onclick:()=>{at--;draw()}}),el("button",{textContent:"모르겠음",onclick:()=>send("?")}),el("button",{textContent:"뒤 →",disabled:at>=items.length-1,onclick:()=>{at++;draw()}})),
     el("p",{id:"msg",role:"status",textContent:msg})))}
-document.addEventListener("keydown",e=>{if(/INPUT|SELECT/.test(e.target.tagName)||!items.length)return;const q=items[at];
+document.addEventListener("keydown",e=>{if(over||/INPUT|SELECT/.test(e.target.tagName)||!items.length)return;const q=items[at];
   if(e.key==="1"&&q.model!=="?")send(q.model);if(e.key==="2"&&q.ai!=null&&q.ai!=="?")send(q.ai);if(e.key==="ArrowRight"&&at<items.length-1){at++;draw()}if(e.key==="ArrowLeft"&&at){at--;draw()}});
+setInterval(()=>{if(!over)fetch("/",{headers:H}).catch(()=>{const m=$("#msg");if(m)m.textContent=OFF})},10000);
 fetch("/items",{headers:H}).then(r=>r.json()).then(v=>{items=v;at=Math.max(0,items.findIndex(q=>q.human==null));draw()});
 </script></body></html>

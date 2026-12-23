@@ -99,6 +99,18 @@ def run(sheets, names, show):
     return total
 
 
+def report(size, results):
+    """results: [(제목, run 결과)]. 표를 화면에 적는다."""
+    print(f"\n기록지 {size}장 | " + " | ".join(k for k, _ in results))
+    for title, key in ROWS:
+        if results[0][1][key + "/"]:
+            print(f"{title} | " + " | ".join(f"{n[key]}/{n[key + '/']}" for _, n in results))
+    for title, key in (("타석이 없는데 읽은 칸", None), ("빈 칸인데 읽은 투구란", None), ("없는 교체를 읽음", None), ("확인할 타석 칸", "cell flag"),
+                       ("틀렸는데 표시가 없는 타석 칸", "cell hidden"), ("확인할 투구 칸", "strip flag"), ("틀렸는데 표시가 없는 투구 칸", "strip hidden"),
+                       ("틀렸는데 표시가 없는 기록표 값", "table hidden")):
+        print(f"{title} | " + " | ".join(str(n[key or title]) for _, n in results))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--labels", required=True)
@@ -123,14 +135,7 @@ def main():
         found = predict.use(a.models)
         show(f"[{a.models}]")
         results.append((f"새 모델({', '.join(found)})", run(sheets, names, show)))
-    print(f"\n기록지 {len(sheets)}장 | " + " | ".join(k for k, _ in results))
-    for title, key in ROWS:
-        if results[0][1][key + "/"]:
-            print(f"{title} | " + " | ".join(f"{n[key]}/{n[key + '/']}" for _, n in results))
-    for title, key in (("타석이 없는데 읽은 칸", None), ("빈 칸인데 읽은 투구란", None), ("없는 교체를 읽음", None), ("확인할 타석 칸", "cell flag"),
-                       ("틀렸는데 표시가 없는 타석 칸", "cell hidden"), ("확인할 투구 칸", "strip flag"), ("틀렸는데 표시가 없는 투구 칸", "strip hidden"),
-                       ("틀렸는데 표시가 없는 기록표 값", "table hidden")):
-        print(f"{title} | " + " | ".join(str(n[key or title]) for _, n in results))
+    report(len(sheets), results)
 
 
 if __name__ == "__main__":

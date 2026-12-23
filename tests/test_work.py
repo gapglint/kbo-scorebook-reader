@@ -1,11 +1,12 @@
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 
-from kbo_scorebook.work import ask, crops, queue
+from kbo_scorebook.work import ask, crops, learn, queue
 
 
 def draft():
@@ -73,6 +74,24 @@ class WorkTest(unittest.TestCase):
     def test_sheet_keeps_every_tile(self):
         s = crops.sheet([(f"#{n}", np.zeros((50, 30 + n, 3), np.uint8)) for n in range(1, 6)], 4)
         self.assertEqual(s.shape, (2 * 82, 4 * 47, 3))
+
+    def test_score_sheets_never_move_to_training(self):
+        names = [f"경기{i:02d}" for i in range(5)]
+        train, test = learn.split(names, [])
+        self.assertEqual((len(train), len(test)), (4, 1))
+        more = sorted(names + [f"경기{i:02d}" for i in range(20, 31)])
+        train2, test2 = learn.split(more, test)
+        self.assertEqual((len(test2), set(train2) & set(test2), set(train2) | set(test2)), (4, set(), set(more)))
+        self.assertLessEqual(set(test), set(test2))
+
+    def test_new_model_must_be_better(self):
+        old = Counter({"pitch": 90, "pitch/": 100, "number": 80, "number/": 90, "strip hidden": 1})
+        self.assertTrue(learn.better(old, old + Counter({"pitch": 2})))
+        self.assertFalse(learn.better(old, old))
+        self.assertFalse(learn.better(old, old + Counter({"number": 9, "pitch": 1, "strip hidden": 1})))
+        worse = old + Counter({"number": 9})
+        worse["pitch"] -= 1
+        self.assertFalse(learn.better(old, worse))
 
 
 if __name__ == "__main__":

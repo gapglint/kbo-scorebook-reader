@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ..core import game, grid, labels, trace
 
-IMAGES = {".jpg", ".jpeg", ".png", ".webp"}
+IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 
 
 def llm_readings(g, model=None):

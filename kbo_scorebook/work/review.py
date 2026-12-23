@@ -1,10 +1,13 @@
 """사람이 판단하는 화면. 이 컴퓨터에서만 열린다(127.0.0.1)."""
+import hashlib
 import json
 import secrets
+import sys
+import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 from urllib.parse import unquote
 
 from ..core import grid, labels, pitcher_table
@@ -35,8 +38,33 @@ def choices(field):
     return None
 
 
-def serve(games, settle, port=0, show=True):
-    """games: {경기: (사진, 항목들)}. settle(경기): 답을 저장할 때마다 부른다."""
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = sys.platform != "win32"  # 윈도우에서는 켜 두면 같은 번호로 두 번 켜진다
+
+
+def mark(folder):
+    """어느 작업 폴더의 화면인지 알아보는 표시"""
+    return hashlib.sha256(str(Path(folder).resolve()).encode()).hexdigest()[:16]
+
+
+def running(folder, port, show=True):
+    """이 폴더의 검수 화면이 이미 켜져 있으면 그것을 연다. 두 번 켜면 서로의 답을 덮어쓴다."""
+    address = f"http://127.0.0.1:{port}/"
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(address, timeout=2) as r:
+            if r.headers.get("X-Review") != mark(folder):
+                return False
+    except OSError:
+        return False
+    print(f"검수 화면이 이미 켜져 있습니다: {address}")
+    if show:
+        webbrowser.open(address)
+    return True
+
+
+def serve(games, settle, folder, port=0, show=True):
+    """games: {경기: (사진, 항목들)}. settle(경기): 답을 저장할 때마다 부른다. 화면에서 "검수 마치기"를 누르면 멈춘다."""
     token, lock, grids = secrets.token_urlsafe(16), Lock(), {}
     index = {q["id"]: (game, q) for game, (_, items) in games.items() for q in items}
     page = (Path(__file__).parent / "review.html").read_text(encoding="utf-8").replace("__TOKEN__", token)
@@ -57,6 +85,7 @@ def serve(games, settle, port=0, show=True):
             self.send_header("Content-Type", kind + "; charset=utf-8" if kind.startswith(("text", "app")) else kind)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Review", mark(folder))
             self.end_headers()
             self.wfile.write(body)
 
@@ -81,6 +110,10 @@ def serve(games, settle, port=0, show=True):
             size = int(self.headers.get("Content-Length", 0))
             if not self.allowed() or size > 10000:
                 return self.reply(b"{}", code=403)
+            if self.path == "/finish":
+                self.reply(b"{}")
+                Thread(target=self.server.shutdown).start()  # 이 요청 안에서 부르면 서로 기다린다
+                return None
             v = json.loads(self.rfile.read(size))
             if v.get("id") not in index:
                 return self.reply(b"{}", code=404)
@@ -96,11 +129,11 @@ def serve(games, settle, port=0, show=True):
         def log_message(self, *_):
             pass
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        server = Server(("127.0.0.1", port), Handler)
     except OSError:  # 다른 프로그램이 쓰는 번호
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server = Server(("127.0.0.1", 0), Handler)
     address = f"http://127.0.0.1:{server.server_port}/"
-    print(f"검수 화면: {address}  (끝내려면 이 창에서 Ctrl+C)", flush=True)
+    print(f"검수 화면: {address}  (고르는 동안 이 창을 닫지 마세요. 다 고르면 화면에서 '검수 마치기')", flush=True)
     if show:
         webbrowser.open(address)
     return server
