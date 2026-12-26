@@ -3,9 +3,17 @@
 cd "$(dirname "$0")" || exit 1
 export PYTHONUTF8=1
 find_python() { for p in .venv/bin/python .venv/Scripts/python.exe; do [ -x "$p" ] && echo "$p" && return; done; }
-if [ -z "$(find_python)" ]; then
-  py -3 -m venv .venv 2>/dev/null || python3 -m venv .venv 2>/dev/null || python -m venv .venv || { echo "파이썬 3을 먼저 설치하세요"; exit 1; }
-fi
+fits() { "$@" -c "import sys; sys.exit(not (3,11) <= sys.version_info[:2] <= (3,14))" 2>/dev/null; }  # onnxruntime이 나와 있는 버전
 PY=$(find_python)
+if [ -n "$PY" ] && ! "$PY" -c "import cv2, onnxruntime" 2>/dev/null && ! fits "$PY"; then rm -rf .venv; PY=; fi
+if [ -z "$PY" ]; then
+  for v in 3.13 3.12 3.14 3.11; do
+    if fits py -$v; then py -$v -m venv .venv && break; fi
+    if fits python$v; then python$v -m venv .venv 2>/dev/null && break; fi
+  done
+  for p in python3 python; do [ -z "$(find_python)" ] && fits $p && $p -m venv .venv; done
+  PY=$(find_python)
+  [ -n "$PY" ] || { echo "파이썬 3.11~3.14가 필요합니다. 3.13을 설치하고 다시 실행하세요: https://www.python.org/downloads/"; exit 1; }
+fi
 "$PY" -c "import cv2, onnxruntime" 2>/dev/null || "$PY" -m pip install -q --disable-pip-version-check -r requirements.txt || exit 1
 exec "$PY" -m kbo_scorebook.work "$@"

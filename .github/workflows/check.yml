@@ -9,20 +9,43 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        by: [run.bat, run.sh]
+    steps:
+      - uses: actions/checkout@v4
+      - name: run.bat로 설치
+        if: matrix.by == 'run.bat'
+        shell: cmd
+        run: call run.bat --left
+      - name: run.sh로 설치
+        if: matrix.by == 'run.sh'
+        shell: bash
+        run: ./run.sh --left
+      - name: 단위 시험
+        shell: cmd
+        run: .venv\Scripts\python.exe -X utf8 -m unittest discover tests -t .
+      - name: run.bat로 처음부터 끝까지
+        if: matrix.by == 'run.bat'
+        shell: cmd
+        run: .venv\Scripts\python.exe -X utf8 tests\flow.py cmd /c run.bat
+      - name: Git Bash의 run.sh로 처음부터 끝까지
+        if: matrix.by == 'run.sh'
+        shell: bash
+        run: .venv/Scripts/python.exe -X utf8 tests/flow.py "$(cygpath -w "$(command -v bash)")" ./run.sh
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - name: run.bat로 설치
-        shell: cmd
-        run: call run.bat --left
-      - name: 단위 시험
-        shell: cmd
-        run: .venv\Scripts\python.exe -m unittest discover tests -t .
-      - name: run.bat로 처음부터 끝까지
-        shell: cmd
-        run: .venv\Scripts\python.exe tests\flow.py cmd /c run.bat
-      - name: Git Bash의 run.sh로 처음부터 끝까지
-        shell: bash
-        run: .venv/Scripts/python.exe tests/flow.py "$(cygpath -w "$(command -v bash)")" ./run.sh
+          python-version: ${{ matrix.python }}
+      - run: pip install -q -r requirements.txt
+      - run: python -m unittest discover tests -t .
+      - run: python tests/flow.py

@@ -6,7 +6,7 @@
 
 ## 처음 한 번
 
-1. [파이썬 3](https://www.python.org/downloads/)과 Claude Code 또는 Codex를 설치하고 로그인합니다. API 키는 필요 없습니다.
+1. [파이썬 3.13](https://www.python.org/downloads/)(3.11~3.14면 됩니다. 3.15는 아직 안 됩니다)과 Claude Code 또는 Codex를 설치하고 로그인합니다. API 키는 필요 없습니다.
 2. 이 저장소를 내려받아 그 폴더에서 AI를 켭니다.
 
 ```
