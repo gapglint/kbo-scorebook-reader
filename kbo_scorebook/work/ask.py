@@ -215,7 +215,8 @@ class Crew:
         attach = "stream-json" in parts
         ask = _attached(image, question([kind])) if attach else f"그림: {image.resolve()}\n" + question([kind])
         try:
-            r = subprocess.run(args, input=ask, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=self.timeout, cwd=image.parent)
+            r = subprocess.run(args, input=ask, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=self.timeout, cwd=image.parent,
+                               env={"DISABLE_PROMPT_CACHING": "1"} | os.environ)  # 한 번 묻고 끝이라 저장해 두면 값만 두 배가 된다
         except subprocess.TimeoutExpired:
             return f"{image.stem}: {self.timeout}초 안에 답이 없습니다"
         if r.returncode and self.old and parts != self.old and "unknown option" in r.stderr + r.stdout:
