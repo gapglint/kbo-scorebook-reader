@@ -1,4 +1,5 @@
 """글자 모델의 출력을 이름이나 숫자로 푼다. 선수 명단이 있으면 명단 안에서 가장 그럴듯한 이름을 고른다."""
+import math
 from pathlib import Path
 
 import numpy as np
@@ -8,6 +9,7 @@ from ..core import text as T
 
 BASE_MODEL = Path(__file__).parents[1] / "models" / "text.onnx"
 THREADS = 0  # 모델 하나가 쓸 CPU 수. 0이면 모두. 여러 장을 동시에 읽을 때는 1
+_LOG2 = math.log(2)
 SHIFTS = ((0, 0), (0, 4), (-2, 0), (2, 0))
 
 
@@ -51,18 +53,25 @@ def likelihood(logp, code):
     return float(np.logaddexp(a[-1], a[-2]))
 
 
+def _plus(a, b):
+    """np.logaddexp와 같은 값. 숫자 하나씩이면 이쪽이 몇 배 빠르다."""
+    if a == b:
+        return a + _LOG2
+    return a + math.log1p(math.exp(b - a)) if a > b else b + math.log1p(math.exp(a - b))
+
+
 def _beam(logp, follow, end, width=24):
     """follow(앞 글자들) -> 다음에 올 수 있는 번호들. [(글자 번호들, 로그 확률)] 좋은 순서"""
     beam = {(): (0.0, -np.inf)}
     allowed = {}
     for row in logp:
-        new, near = {}, set(np.nonzero(row > -12)[0].tolist())
+        new, near, row = {}, set(np.nonzero(row > -12)[0].tolist()), row.tolist()
 
         def add(k, blank, score):
             b, n = new.get(k, (-np.inf, -np.inf))
-            new[k] = (np.logaddexp(b, score), n) if blank else (b, np.logaddexp(n, score))
+            new[k] = (_plus(b, score), n) if blank else (b, _plus(n, score))
         for k, (b, n) in beam.items():
-            both = np.logaddexp(b, n)
+            both = _plus(b, n)
             add(k, True, both + row[0])
             if k:
                 add(k, False, n + row[k[-1]])
@@ -71,8 +80,8 @@ def _beam(logp, follow, end, width=24):
             for c in allowed[k]:
                 if c in near:
                     add(k + (c,), False, (b if k and c == k[-1] else both) + row[c])
-        beam = dict(sorted(new.items(), key=lambda q: -np.logaddexp(*q[1]))[:width])
-    out = [(k, float(np.logaddexp(*v))) for k, v in beam.items() if end(k)]
+        beam = dict(sorted(new.items(), key=lambda q: -_plus(*q[1]))[:width])
+    out = [(k, float(_plus(*v))) for k, v in beam.items() if end(k)]
     return sorted(out, key=lambda q: -q[1])
 
 

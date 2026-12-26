@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from . import runs
 from .grid import _binary, _cluster
 
 # 이름 오른쪽 열의 순서. 열 수로 어느 양식인지 정한다(굵은 점선까지 나뉜 이닝 두 칸은 하나로 센다)
@@ -23,7 +24,7 @@ def _lines(bw, vertical, least, bridge):
     if vertical:
         return _lines(bw.T.copy(), False, least, bridge)
     m = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, np.ones((1, bridge), np.uint8))
-    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((1, bridge * 4), np.uint8))
+    m = runs.wide(m, bridge * 4)
     cover = (cv2.dilate(m, np.ones((3, 1), np.uint8)) > 0).mean(axis=1)
     ys = [y for y in range(len(cover)) if cover[y] >= least]
     return _cluster(ys, max(3, bridge // 4))
@@ -36,7 +37,7 @@ def _boxes(grid):
     y0 = grid.rows[-1][1] + (grid.rows[0][1] - grid.rows[0][0]) // 2
     bw = _binary(cv2.cvtColor(img[y0:], cv2.COLOR_BGR2GRAY))
     k = max(9, w // 90)
-    mask = cv2.morphologyEx(bw, cv2.MORPH_OPEN, np.ones((1, k), np.uint8)) | cv2.morphologyEx(bw, cv2.MORPH_OPEN, np.ones((k, 1), np.uint8))
+    mask = runs.wide(bw, k) | runs.tall(bw, k)
     mask = cv2.dilate(mask, np.ones((3, 3), np.uint8))
     n, _, st, _ = cv2.connectedComponentsWithStats(mask)
     out = [(x, y + y0, x + a, y + y0 + b) for x, y, a, b, _ in st[1:] if .15 * w < a < .6 * w and b > .05 * h and x + a > .7 * w]

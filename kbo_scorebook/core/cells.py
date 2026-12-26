@@ -6,10 +6,22 @@
 import cv2
 import numpy as np
 
-from .grid import brightest, median, paper
+from .grid import TONES, brightest, median, paper, redness
 
 SIZE = 128
 MARGIN = 0.05  # 글씨가 칸 밖으로 조금 나가는 것을 담는다
+RED = np.clip((TONES - 20) / 60, 0, 1)  # 빨강이 센 정도 -> 빨간 필기의 짙기
+RED_BYTE = (RED * 255).astype(np.uint8)
+
+
+def darkness(form, value):
+    """빈 양식보다 어두운 정도(0~255)"""
+    d = form - value
+    d -= 0.08
+    d /= 0.35
+    np.clip(d, 0, 1, out=d)
+    d *= 255
+    return d.astype(np.uint8)
 
 
 def _raw(grid, col, row):
@@ -21,8 +33,9 @@ def _raw(grid, col, row):
     c = grid.image[max(0, y0 - my):min(h, y1 + my), max(0, x0 - mx):min(w, x1 + mx)]
     c = cv2.resize(c, (SIZE * 2, SIZE * 2), interpolation=cv2.INTER_AREA)
     grey = brightest(c)
-    red = np.clip((c[..., 2].astype(np.float32) - np.maximum(c[..., 0], c[..., 1]) - 20) / 60, 0, 1)
-    value = np.where(red > 0.2, 1.0, grey.astype(np.float32) / paper(grey))
+    red = redness(c)
+    value = (TONES / paper(grey)).take(grey)  # 값이 256가지뿐이라 표에서 찾는다
+    value[RED[red] > 0.2] = 1.0
     return value, red
 
 
@@ -33,7 +46,5 @@ def cell_inputs(grid):
     form = cv2.erode(form, np.ones((7, 7), np.uint8))
     out = {}
     for k, (value, red) in raw.items():
-        dark = np.clip((form - value - 0.08) / 0.35, 0, 1)
-        out[k] = np.stack([cv2.resize((np.clip(x, 0, 1) * 255).astype(np.uint8), (SIZE, SIZE),
-                                      interpolation=cv2.INTER_AREA) for x in (dark, red)])
+        out[k] = np.stack([cv2.resize(x, (SIZE, SIZE), interpolation=cv2.INTER_AREA) for x in (darkness(form, value), cv2.LUT(red, RED_BYTE))])
     return out

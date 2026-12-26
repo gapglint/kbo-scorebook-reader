@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from . import warp
+from . import runs, warp
 
 SLOTS = 9
 STRIP = (0.07, 0.35)  # 볼카운트란이 열 너비에서 차지하는 비율의 범위
@@ -43,24 +43,28 @@ def paper(grey):
     return max(1.0, a + (b - a) * (at - int(at)))
 
 
+TONES = np.arange(256, dtype=np.float32)
+
+
+def redness(c):
+    """픽셀마다 빨강이 나머지 두 색보다 얼마나 센지(0~255)"""
+    b, g, r = cv2.split(c)
+    return cv2.subtract(r, cv2.max(b, g))
+
+
 def median(stack):
-    """np.median(stack, axis=0)과 같은 값. 같은 자리의 값을 이어 놓고 캐시에 들어갈 만큼씩 정렬하면 몇 배 빠르다."""
-    a = np.stack(stack)
-    n, flat, part = len(a), a.reshape(len(a), -1), 4096
-    out = np.empty(flat.shape[1], a.dtype)
+    """np.median(stack, axis=0)과 같은 값. 캐시에 들어갈 만큼씩 떼어 같은 자리의 값끼리 모아 정렬하면 몇 배 빠르다."""
+    n, part = len(stack), 2048
+    flat, kind = [np.ravel(s) for s in stack], stack[0].dtype
+    out, b = np.empty(flat[0].size, kind), np.empty((n, part), kind)
     for i in range(0, len(out), part):
-        b = flat[:, i:i + part].T.copy()
-        b.sort(axis=1)
-        out[i:i + part] = (b[:, (n - 1) // 2] + b[:, n // 2]) / a.dtype.type(2)
-    return out.reshape(a.shape[1:])
-
-
-def pieces(mask):
-    """이어진 조각들: (수, 번호 그림, 위치와 크기). 번호를 16비트로 적으면 큰 사진에서 두 배 넘게 빠르다."""
-    n, lab, st, _ = cv2.connectedComponentsWithStats(mask, None, None, None, 8, cv2.CV_16U)
-    if n >= 60000:  # 16비트에 다 담기지 않는다
-        n, lab, st, _ = cv2.connectedComponentsWithStats(mask)
-    return n, lab, st
+        m = min(part, len(out) - i)
+        for row, s in zip(b, flat):
+            row[:m] = s[i:i + m]
+        c = b[:, :m].T.copy()
+        c.sort(axis=1)
+        out[i:i + m] = (c[:, (n - 1) // 2] + c[:, n // 2]) / kind.type(2)
+    return out.reshape(stack[0].shape)
 
 
 def _binary(gray):
@@ -118,8 +122,7 @@ def cut(data):
     return data.find(b"\xff\xd9", at) < 0
 
 
-def load(path, turn=False):
-    """turn: 거꾸로 찍힌 사진이면 돌려서 연다."""
+def _upright(path, turn):
     try:  # 윈도우의 cv2.imread는 한글 경로를 읽지 못한다
         data = np.fromfile(str(path), np.uint8)
         count = pages(data.tobytes()) if str(path).lower().endswith((".tif", ".tiff")) else 1
@@ -142,18 +145,21 @@ def load(path, turn=False):
         h, w = img.shape[:2]
         m = cv2.getRotationMatrix2D((w / 2, h / 2), a, 1.0)
         img = warp.affine(img, m, (w, h))
-    return flatten(img)
+    return img
+
+
+def load(path, turn=False):
+    """turn: 거꾸로 찍힌 사진이면 돌려서 연다."""
+    return flatten(_upright(path, turn))[0]
 
 
 def _slopes(mask, vertical, min_len):
     """긴 선마다 (위치, 기울기). 세로선이면 dx/dy, 가로선이면 dy/dx."""
-    n, lab, st = pieces(mask)
     out = []
-    for i in range(1, n):
-        x, y, w, h = st[i][:4]
+    for (x, y, w, h), lab, i in runs.pieces(mask):
         if (h if vertical else w) < min_len or (w if vertical else h) > 0.1 * min_len:
             continue
-        yy, xx = np.nonzero(lab[y:y + h, x:x + w] == i)
+        yy, xx = np.nonzero(lab == i)
         a, b = (yy, xx) if vertical else (xx, yy)
         out.append(((x + w / 2) if vertical else (y + h / 2), float(np.polyfit(a, b, 1)[0])))
     return np.array(out)
@@ -172,14 +178,13 @@ def _slope_at(found):
 
 
 def flatten(img, least=0.0012):
-    """비스듬히 찍힌 표를 직사각형으로 편다. 휘어진 정도가 너비의 least보다 작으면 그대로 둔다."""
+    """비스듬히 찍힌 표를 직사각형으로 편다. (그림, 흑백). 휘어진 정도가 너비의 least보다 작으면 그대로 둔다."""
     h, w = img.shape[:2]
     bw = _binary(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
-    kv, kh = ((1, h // 40), (w // 40, 1))
-    v = _slopes(cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, kv)), True, 0.15 * h)
-    z = _slopes(cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, kh)), False, 0.15 * w)
+    v = _slopes(runs.tall(bw, h // 40), True, 0.15 * h)
+    z = _slopes(runs.wide(bw, w // 40), False, 0.15 * w)
     if len(v) < 6 or len(z) < 6:
-        return img
+        return img, bw
     fv, fz = _slope_at(v), _slope_at(z)
     # 기준점(가운데)에서 네 변을 따라간 교점이 원래의 네 모서리
     quad = []
@@ -189,8 +194,9 @@ def flatten(img, least=0.0012):
         quad.append((x + b * (yy - h / 2), yy))
     quad, rect = np.float32(quad), np.float32([(0, 0), (w, 0), (w, h), (0, h)])
     if not least * w < np.abs(quad - rect).max() < 0.1 * w:
-        return img
-    return warp.perspective(img, cv2.getPerspectiveTransform(quad, rect), (w, h))
+        return img, bw
+    img = warp.perspective(img, cv2.getPerspectiveTransform(quad, rect), (w, h))
+    return img, _binary(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
 
 
 def _cluster(vals, gap):
@@ -203,27 +209,20 @@ def _cluster(vals, gap):
     return [int(round(float(np.mean(c)))) for c in out]
 
 
-def line_positions(gray):
+def line_positions(bw):
     """(세로선 x 목록, 가로선 y 목록)"""
-    h, w = gray.shape
-    bw = _binary(gray)
-    vert = cv2.morphologyEx(bw, cv2.MORPH_OPEN,
-                            cv2.getStructuringElement(cv2.MORPH_RECT, (1, h // 25)))
-    horz = cv2.morphologyEx(bw, cv2.MORPH_OPEN,
-                            cv2.getStructuringElement(cv2.MORPH_RECT, (w // 25, 1)))
+    h, w = bw.shape
     gap = max(3, w // 700)
-    n, _, st = pieces(vert)
-    xs = [int(st[i][0] + st[i][2] // 2) for i in range(1, n) if st[i][3] >= 0.30 * h]
-    n, _, st = pieces(horz)
-    ys = [int(st[i][1] + st[i][3] // 2) for i in range(1, n) if st[i][2] >= 0.40 * w]
+    xs = [x + a // 2 for (x, _, a, b), *_ in runs.pieces(runs.tall(bw, h // 25)) if b >= 0.30 * h]
+    ys = [y + b // 2 for (_, y, a, b), *_ in runs.pieces(runs.wide(bw, w // 25)) if a >= 0.40 * w]
     return _cluster(xs, gap), _cluster(ys, gap)
 
 
 def broken_lines(bw, run, near, least=0.45):
     """세로선의 x 목록. 글씨에 끊긴 조각의 길이를 합쳐서 본다. 가로선은 전치해서 넣는다.
     run: 조각의 최소 길이(점선은 뺀다). near: 조금 기운 선을 이어 주는 옆 픽셀 수."""
-    mask = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, run)))
-    cover = (cv2.dilate(mask, np.ones((1, 2 * near + 1), np.uint8)) > 0).mean(axis=0)
+    mask = cv2.dilate(runs.tall(bw, run), np.ones((1, 2 * near + 1), np.uint8))
+    cover = cv2.reduce(mask, 0, cv2.REDUCE_SUM, dtype=cv2.CV_32S).ravel() // 255 / len(mask)
     out, x, w = [], 0, len(cover)
     while x < w:
         e = x
@@ -312,14 +311,13 @@ def batter_rows(ys, tol=0.04):
     return rows[0], rows[1:]
 
 
-def split_header(gray, cols, strip, header, rows, ys):
+def split_header(bw, cols, strip, header, rows, ys):
     """번호 행의 높이는 용지마다 다르다. 볼카운트선은 타순 행에만 있으므로, 번호 행으로 본 곳에
     그 선이 있으면 거기가 1번 타순이다."""
-    bw = _binary(gray)
 
     def has_strip(y0, y1):
         m = (y1 - y0) // 8
-        r = max(2, gray.shape[1] // 600)
+        r = max(2, bw.shape[1] // 600)
         cover = []
         for x0, x1 in cols:
             x = round(x0 + strip * (x1 - x0))
@@ -336,13 +334,12 @@ def split_header(gray, cols, strip, header, rows, ys):
 
 
 def detect(path, turn=False):
-    img = load(path, turn)
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    xs, ys = line_positions(gray)
-    bw, w = _binary(gray), img.shape[1]
+    img, bw = flatten(_upright(path, turn))
+    xs, ys = line_positions(bw)
+    w = img.shape[1]
     gap, near = max(3, w // 700), max(1, w // 1200)
     found = []
-    for lines in (ys, _cluster(ys + broken_lines(bw.T.copy(), w // 60, near), gap)):
+    for lines in (ys, _cluster(ys + broken_lines(cv2.transpose(bw), w // 60, near), gap)):
         try:
             found.append((*batter_rows(lines), lines))
         except GridError as e:
@@ -362,7 +359,7 @@ def detect(path, turn=False):
     if not found:
         raise GridError("이닝 열을 찾지 못했습니다")
     cols, strip = max(found, key=lambda f: len(f[0]))  # 같으면 끊기지 않은 선으로 찾은 쪽
-    header, rows = split_header(gray, cols, strip, header, rows, ys)
+    header, rows = split_header(bw, cols, strip, header, rows, ys)
     return Grid(img, cols, header, rows, strip)
 
 

@@ -7,7 +7,8 @@ import cv2
 import numpy as np
 
 from . import warp
-from .grid import brightest, median, paper
+from .cells import RED, RED_BYTE, darkness
+from .grid import TONES, brightest, median, paper, redness
 
 HEIGHT, WIDTH = 192, 160
 STRIDE = 4      # 출력 지도 한 칸이 입력 몇 픽셀인지
@@ -41,8 +42,10 @@ def _raw(grid, col, row):
         part = grid.image
     c = warp.affine(part, m, (WIDTH * 2, HEIGHT * 2))
     grey = brightest(c)
-    red = np.clip((c[..., 2].astype(np.float32) - np.maximum(c[..., 0], c[..., 1]) - 20) / 60, 0, 1)
-    return np.where(red > .2, 1.0, grey.astype(np.float32) / paper(grey)), red, half * scale / 2
+    red = redness(c)
+    value = (TONES / paper(grey)).take(grey)
+    value[RED[red] > .2] = 1.0
+    return value, red, half * scale / 2
 
 
 def strip_mask(half):
@@ -58,7 +61,6 @@ def strip_inputs(grid):
     form = cv2.erode(form, np.ones((7, 7), np.uint8))
     out = {}
     for k, (value, red, half) in raw.items():
-        dark = np.clip((form - value - .08) / .35, 0, 1)
-        out[k] = np.stack([*(cv2.resize((np.clip(x, 0, 1) * 255).astype(np.uint8), (WIDTH, HEIGHT),
-                                        interpolation=cv2.INTER_AREA) for x in (dark, red)), strip_mask(half)])
+        out[k] = np.stack([*(cv2.resize(x, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
+                             for x in (darkness(form, value), cv2.LUT(red, RED_BYTE))), strip_mask(half)])
     return out

@@ -24,9 +24,10 @@ def _log(p):
 
 
 def _best_centers(rows):
-    """rows: 타석마다 center 로그 확률. I·II·III이 겹치지 않는 가장 좋은 조합 -> (점수, 번호들)"""
+    """rows: 타석마다 center 로그 확률. 앞의 0, 1, 2 … 타석까지 I·II·III이 겹치지 않는 가장 좋은 조합 [(점수, 번호들)]"""
     free = [i for i in LIVE if i not in OUTS]
     states = {0: (0.0, ())}  # 쓴 아웃 번호(비트) -> (점수, 번호들)
+    out = [states[0]]
     for r in rows:
         top = max(free, key=lambda i: r[i])
         new = {}
@@ -39,7 +40,8 @@ def _best_centers(rows):
                 if used | bit not in new or cand[0] > new[used | bit][0]:
                     new[used | bit] = cand
         states = new
-    return max(states.values())
+        out.append(max(states.values()))
+    return out
 
 
 def batting_order(p, shape):
@@ -52,10 +54,11 @@ def batting_order(p, shape):
     states = {None: (0.0, ())}  # 다음에 칠 타순 -> (점수, 열별 선택). None은 아직 시작 전
     for c in range(cols):
         choice = {}
+        starts = [_best_centers([center[c, (s + k) % slots] for k in range(slots) if (s + k) % slots < n]) for s in range(slots)]
         for start, size in product(range(slots), range(1, slots + 1)):
             order = [(start + k) % slots for k in range(size)]
             seen = [s for s in order if s < n]  # 사진에서 잘린 타순은 점수에 넣지 않는다
-            score, best = _best_centers([center[c, s] for s in seen])
+            score, best = starts[start][len(seen)]
             score += sum(live[c, s] for s in seen) + sum(off[c, s] for s in range(n) if s not in order)
             choice[start, size] = score, dict(zip(seen, best)), order
         empty = float(off[c].sum())
