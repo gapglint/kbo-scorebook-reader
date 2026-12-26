@@ -3,12 +3,16 @@
 토큰을 아끼려고 그림 한 장에 칸을 많이 담고, 번호는 그림이 바뀌어도 이어지며, 답은 한 줄에 하나씩 짧게 받는다.
 모델이 읽은 값은 알려 주지 않는다. 알려 주면 따라 읽어서 두 판독을 견주는 뜻이 없어진다.
 """
+import base64
+import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from pathlib import Path
 
 import cv2
@@ -18,8 +22,9 @@ from ..core import grid, labels, pitcher_table
 from . import crops, queue
 
 # 질문은 표준 입력으로 넘긴다. {image}는 그림 경로로 바뀐다
-# claude는 그림을 읽는 데 필요 없는 도구 설명과 기본 지시문을 뺀다. 답은 그대로인데 한 번 부를 때 드는 토큰이 5분의 1쯤이 된다
-CLI = {"claude": "claude -p --allowedTools Read --tools Read --strict-mcp-config --disable-slash-commands --setting-sources user"
+# claude는 그림을 읽는 데 필요 없는 도구 설명과 기본 지시문을 빼고, 그림을 질문에 붙여 한 번에 답하게 한다.
+# 답은 그대로인데 한 번 부를 때 드는 토큰이 9분의 1쯤이 된다
+CLI = {"claude": "claude -p --input-format stream-json --output-format stream-json --verbose --tools= --strict-mcp-config --disable-slash-commands --setting-sources user"
                  " --system-prompt '그림 속 야구 기록 기호를 읽어 지시한 형식으로만 답한다.'", "codex": "codex exec -i {image} --skip-git-repo-check -s read-only -", "gemini": "gemini"}
 OLD = {"claude": "claude -p --allowedTools Read"}  # 위의 선택 항목을 모르는 예전 판
 SIZE = {"투구": (24, 6, 360), "타석": (16, 4, 340), "기록표": (40, 5, 270)}  # 한 장의 칸 수, 한 줄의 칸 수, 칸의 높이
@@ -126,20 +131,46 @@ def build(folder, games, names=False, kinds=tuple(ASK)):
     return [(p, b["kind"], [int(n) for n in b["asked"]]) for p, b in left]
 
 
+LIMIT = re.compile(r"limit|429|한도|quota", re.I)
+
+
+def _attached(image, text):
+    """그림을 붙인 질문 한 줄(claude의 stream-json)"""
+    data, kind = image.read_bytes(), "png"
+    if len(data) > 3_000_000:  # 5MB가 넘으면 받지 않는다
+        data, kind = cv2.imencode(".jpg", cv2.imdecode(np.frombuffer(data, np.uint8), 1), [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes(), "jpeg"
+    source = {"type": "base64", "media_type": f"image/{kind}", "data": base64.b64encode(data).decode()}
+    return json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "image", "source": source}, {"type": "text", "text": text}]}}) + "\n"
+
+
+def _result(text):
+    """stream-json 출력에서 마지막 답. 그런 줄이 없으면 받은 글 그대로"""
+    for line in reversed(text.splitlines()):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("type") == "result":
+            return str(d.get("result") or d.get("subtype") or "")
+    return text
+
+
 def _split(command):
     return shlex.split(command.replace("\\", "\\\\") if os.name == "nt" else command)
 
 
 class Crew:
     """AI CLI 여럿을 동시에 부른다. 사진을 읽는 동안에도 묶음을 맡길 수 있다. 실패한 묶음은 답이 없는 채로 남아 다음에 다시 묻는다."""
+    WAIT, PATIENCE = 20 * 60, 24  # per_hour를 정했으면 한도에 닿았을 때 이만큼(초) 쉬고 다시, 잇달아 몇 번까지
     GIVE_UP = 5  # 이만큼 잇달아 실패하면 그만 부른다. 대개 사용 한도나 로그인 문제다
 
-    def __init__(self, cli, at_once=3, timeout=600):
+    def __init__(self, cli, at_once=3, timeout=600, per_hour=None):
         self.parts, self.old, self.timeout = _split(CLI.get(cli, cli)), _split(OLD.get(cli, "")), timeout
         self.program = shutil.which(self.parts[0])
         if self.program is None:
             raise SystemExit(f"AI CLI를 찾을 수 없습니다: {self.parts[0]}. 설치하고 로그인했는지 확인하세요")
         self.pool, self.work, self.failed = ThreadPoolExecutor(at_once), {}, 0
+        self.gap, self.next, self.rests, self.rested, self.gate = 3600 / per_hour if per_hour else 0, 0, 0, 0, Lock()
 
     def send(self, batches):
         """아직 맡기지 않은 묶음만 맡긴다."""
@@ -157,16 +188,32 @@ class Crew:
         return [e for e in errors if e]
 
     def _try(self, batch):
-        if self.failed >= self.GIVE_UP:
-            return ""
-        error = self._ask(*batch)
-        self.failed = self.failed + 1 if error else 0
-        return error
+        while self.failed < self.GIVE_UP and self.rests <= self.PATIENCE:
+            with self.gate:
+                start = self.next = max(self.next + self.gap, time.time())
+            time.sleep(max(0, start - time.time()))
+            error = self._ask(*batch)
+            if error and self.gap and LIMIT.search(error):
+                self._rest(start)
+                continue
+            self.failed = self.failed + 1 if error else 0
+            self.rests = self.rests if error else 0
+            return error
+        return ""
+
+    def _rest(self, start):
+        """한도에 닿았으니 모두 쉰다. 쉬기로 하기 전에 떠난 다른 호출이 뒤늦게 실패해도 두 번 쉬지 않는다."""
+        with self.gate:
+            if start >= self.rested:
+                self.rests, self.rested = self.rests + 1, time.time() + self.WAIT
+                self.next = self.rested - self.gap
+                print(f" 사용 한도에 닿아 {self.WAIT // 60}분 쉬었다가 이어서 합니다. 이 창을 닫지 마세요", flush=True)
 
     def _ask(self, image, kind, numbers):
         parts = self.parts
         args = [self.program, *(x.replace("{image}", str(image.resolve())) for x in parts[1:])]
-        ask = f"그림: {image.resolve()}\n" + question([kind])
+        attach = "stream-json" in parts
+        ask = _attached(image, question([kind])) if attach else f"그림: {image.resolve()}\n" + question([kind])
         try:
             r = subprocess.run(args, input=ask, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=self.timeout, cwd=image.parent)
         except subprocess.TimeoutExpired:
@@ -174,12 +221,13 @@ class Crew:
         if r.returncode and self.old and parts != self.old and "unknown option" in r.stderr + r.stdout:
             self.parts = self.old
             return self._ask(image, kind, numbers)
+        said = _result(r.stdout) if attach else r.stdout
         part = image.with_name(f"받는중{image.stem[2:]}.txt")  # 다른 묶음이 쓰다 만 답을 읽지 않게 다 쓴 뒤에 이름을 바꾼다
-        part.write_text(r.stdout, encoding="utf-8")
+        part.write_text(said, encoding="utf-8")
         got = len(set(numbers) & set(_read(part)))
         if r.returncode or not got:
             part.unlink()
-            return f"{image.stem}: 답을 받지 못했습니다. {(r.stderr or r.stdout).strip()[-200:]}"
+            return f"{image.stem}: 답을 받지 못했습니다. {(r.stderr.strip() or said.strip())[-200:]}"
         part.replace(image.with_name(f"답{image.stem[2:]}.txt"))
         print(f" {image.stem} 답 {got}/{len(numbers)}칸", flush=True)
         return None

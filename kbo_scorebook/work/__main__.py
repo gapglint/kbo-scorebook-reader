@@ -39,10 +39,12 @@ def several(ap, a, typed):
         if not a.folder:
             print("검수할 것이 없습니다")
             return
-    for n, folder in enumerate(a.folder, 1):
-        print(f"\n=== {n}/{len(a.folder)} {folder}", flush=True)
-        if subprocess.run([sys.executable, "-m", "kbo_scorebook.work", *rest, folder]).returncode:
-            bad.append(folder)
+    first = [["--read-first"]] if a.ai and a.per_hour else []  # AI가 천천히 가도 읽기는 기다리지 않는다
+    for more in [*first, []]:
+        for n, folder in enumerate(a.folder, 1):
+            print(f"\n=== {'읽기 ' if more else ''}{n}/{len(a.folder)} {folder}", flush=True)
+            if subprocess.run([sys.executable, "-m", "kbo_scorebook.work", *rest, *more, folder]).returncode and folder not in bad:
+                bad.append(folder)
     if a.left or a.clean:
         return
     place = Path(a.folder[0]).resolve().parent / "모은결과"
@@ -83,6 +85,9 @@ def main():
     ap.add_argument("folder", nargs="*", default=["작업"], help="작업 폴더. 여럿이면 차례로 돌린다")
     ap.add_argument("--ai", help="claude, codex, gemini 또는 질문을 표준 입력으로 받는 명령. {image}는 그림 경로로 바뀐다")
     ap.add_argument("--agents", type=int, help="--ai로 동시에 부를 AI 수(기본: CPU 수의 3분의 1, 적어도 3). 많을수록 빠르고 사용 한도에 빨리 닿는다")
+    ap.add_argument("--per-hour", type=int, help="AI를 한 시간에 이만큼만 부른다. 사진부터 모두 읽고, 사용 한도에 닿으면 쉬었다가 스스로 잇는다")
+    ap.add_argument("--cells", type=int, choices=[24, 40], default=24, help="그림 하나에 모을 투구 칸 수. 40이면 토큰이 3분의 1쯤 줄지만 확정되는 칸도 조금 준다")
+    ap.add_argument("--read-first", action="store_true", help="사진만 읽고 AI에 물을 칸을 잘라 둔다. 나중에 --ai로 다시 돌린다")
     ap.add_argument("--ai-names", action="store_true", help="투수 이름 칸도 AI에 보낸다(기본은 보내지 않음)")
     ap.add_argument("--ask-only", action="store_true", help="그림과 질문만 만든다. 켜 둔 AI가 직접 답할 때")
     ap.add_argument("--only", choices=list(ask.ASK), nargs="+", default=list(ask.ASK), help="AI에 물을 종류(기본: 모두). 나머지는 사람이 본다")
@@ -112,6 +117,8 @@ def main():
     a.folder = [x for f in a.folder for x in (sorted(p for p in glob.glob(f) if Path(p).is_dir()) if "*" in f else [f])]  # 윈도우는 *를 풀어 주지 않는다
     if not a.folder:
         raise SystemExit("맞는 폴더가 없습니다")
+    if a.cells == 40:
+        ask.SIZE["투구"] = 40, 8, 360
     if len(a.folder) > 1:
         return several(ap, a, typed)
     a.folder = a.folder[0]
@@ -156,7 +163,7 @@ def main():
     asks = check / "AI"
     asks.mkdir(parents=True, exist_ok=True)
     agents = a.agents or min(16, max(3, (os.cpu_count() or 1) // 3))
-    crew = ask.Crew(a.ai, agents) if a.ai else None
+    crew = ask.Crew(a.ai, agents, per_hour=a.per_hour) if a.ai and not a.read_first else None
 
     def send(games):
         """읽기가 끝나기를 기다리지 않고 AI에 맡긴다."""
@@ -164,7 +171,7 @@ def main():
 
     failed, fresh = [], {}
     for p, e in read.read_all([p for p in photos if not (check / p.stem / "항목.json").exists()], check, names, models, a.jobs,
-                              (a.ai_names, tuple(a.only)) if a.ai or a.ask_only else None, desk.refs, a.pitches):
+                              (a.ai_names, tuple(a.only)) if a.ai or a.ask_only or a.read_first else None, desk.refs, a.pitches):
         if e:
             failed.append([p.stem, "읽지 못함", "", "", "", "", "", "", e])
             print(f"읽지 못함: {p.name}: {e}")

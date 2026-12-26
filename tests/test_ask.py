@@ -13,14 +13,34 @@ class AskTest(unittest.TestCase):
 
         def fake(args, **_):
             seen.append(args)
-            new = "--tools" in args
+            new = "--tools=" in args
             return subprocess.CompletedProcess(args, int(new), "" if new else "1 S B H\n", "error: unknown option '--tools'" if new else "")
 
         with tempfile.TemporaryDirectory() as t, mock.patch("shutil.which", return_value="claude"), mock.patch("subprocess.run", fake):
             images = [Path(t) / f"묶음00{i}.png" for i in (1, 2)]
+            for p in images:
+                p.write_bytes(b"x")
             self.assertEqual(ask.run([(p, "투구", [1]) for p in images], "claude", 1), [])
             self.assertEqual(ask.answers(t), {1: "S B H"})
-        self.assertEqual(["--tools" in a for a in seen], [True, False, False])  # 한 번 알고 나면 바로 예전 방식으로
+        self.assertEqual(["--tools=" in a for a in seen], [True, False, False])  # 한 번 알고 나면 바로 예전 방식으로
+
+    def test_rests_at_limit_and_continues(self):
+        calls = []
+
+        def fake(args, **_):
+            calls.append(1)
+            if len(calls) <= 2:
+                return subprocess.CompletedProcess(args, 1, '{"type": "result", "result": "You have hit your limit"}', "")
+            return subprocess.CompletedProcess(args, 0, '{"type": "result", "result": "1 S B H"}', "")
+
+        with tempfile.TemporaryDirectory() as t, mock.patch("shutil.which", return_value="claude"), mock.patch("subprocess.run", fake), \
+                mock.patch.object(ask.Crew, "WAIT", .05):
+            (Path(t) / "묶음001.png").write_bytes(b"x")
+            crew = ask.Crew("claude", 1, per_hour=360000)
+            crew.send([(Path(t) / "묶음001.png", "투구", [1])])
+            self.assertEqual(crew.finish(), [])
+            self.assertEqual(ask.answers(t), {1: "S B H"})
+        self.assertEqual(len(calls), 3)
 
 
 if __name__ == "__main__":

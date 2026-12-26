@@ -21,10 +21,17 @@ import numpy as np
 HERE = Path(__file__).resolve().parents[1]
 RUN = sys.argv[1:] or [sys.executable, "-m", "kbo_scorebook.work"]
 COUNTS = "92 · 55 · 31"
-FAKE = '''import json, re, sys
+FAKE = '''import base64, json, re, sys
 from pathlib import Path
 text = sys.stdin.buffer.read().decode("utf-8")
-image = Path(re.search("그림: (.+)", text)[1].strip())
+claude = "claude" in sys.argv
+if claude:  # 붙인 그림과 똑같은 파일을 찾는다
+    picture, words = json.loads(text)["message"]["content"]
+    data = base64.b64decode(picture["source"]["data"])
+    image = next(p for p in Path.cwd().glob("*.png") if p.read_bytes() == data)
+    assert "[" in words["text"]
+else:
+    image = Path(re.search("그림: (.+)", text)[1].strip())
 assert image.exists(), image
 if "claude" in sys.argv:
     assert sys.argv[-1].endswith("답한다.") and sys.argv[-2] == "--system-prompt", sys.argv
@@ -33,7 +40,7 @@ if "codex" in sys.argv:
 asked = json.loads(image.with_name(image.stem + ".목록.json").read_text(encoding="utf-8"))["asked"]
 values = {q["id"]: q["model"] for p in image.parent.parent.glob("*/항목.json") for q in json.loads(p.read_text(encoding="utf-8"))}
 out = "".join(f"{n} {'; '.join(values[i] for i in ids)}\\n" for n, ids in asked.items() if int(n) % 3)
-sys.stdout.buffer.write(out.encode("utf-8"))
+sys.stdout.buffer.write((json.dumps({"type": "result", "result": out}) if claude else out).encode("utf-8"))
 '''
 
 
@@ -110,7 +117,8 @@ with tempfile.TemporaryDirectory() as t:
     run("--split", origin, "--size", "1", root / "나눔")
     assert [p.relative_to(root / "나눔").as_posix() for p in sorted((root / "나눔").glob("*/넣기/*.jpg"))] == ["묶음001/넣기/2001_개막전.jpg", "묶음002/넣기/2002_개막전.jpg"]
     assert "0장을 새로" in run("--split", origin, "--size", "1", root / "나눔")
-    run("--pitches", root / "나눔" / "묶음*")
+    out = run("--pitches", "--ai", "claude", "--per-hour", "3600", root / "나눔" / "묶음*")
+    assert out.index("읽기 2/2") < out.index("답 ")
     assert [q["폴더"] for q in table(root / "나눔/모은결과/전체요약.csv")] == ["묶음001", "묶음002"]
 
     assert run("--left", root / "나눔" / "묶음*").count("검수할 항목") == 2
