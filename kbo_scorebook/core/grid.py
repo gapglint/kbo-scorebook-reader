@@ -9,6 +9,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from . import warp
+
 SLOTS = 9
 STRIP = (0.07, 0.35)  # 볼카운트란이 열 너비에서 차지하는 비율의 범위
 MIN_WIDTH = 2400  # 작은 사진은 이만큼 키워서 선을 찾는다
@@ -70,12 +72,19 @@ def skew_angle(gray):
     bw = _binary(cv2.resize(gray, None, fx=0.25, fy=0.25))
     h, w = bw.shape
     best, best_v = 0.0, -1.0
+    y, x = np.nonzero(bw)
+    y, x = y - h / 2, x - w / 2
 
     def search(angles):
+        """검은 점들을 돌렸을 때 줄마다의 개수가 가장 들쭉날쭉한 각. 그림을 돌리지 않고 점이 갈 줄만 셈한다."""
         nonlocal best, best_v
         for a in angles:
-            m = cv2.getRotationMatrix2D((w / 2, h / 2), a, 1.0)
-            v = float(np.var(cv2.warpAffine(bw, m, (w, h)).sum(axis=1)))
+            t = np.deg2rad(a)
+            to = y * np.cos(t) - x * np.sin(t) + h / 2
+            to = to[(to >= 0) & (to < h - 1)]
+            row = to.astype(np.int64)
+            part = to - row  # 두 줄 사이에 걸친 점은 나눠 센다
+            v = float(np.var(np.bincount(row, 1 - part, h) + np.bincount(row + 1, part, h)))
             if v > best_v:
                 best, best_v = float(a), v
 
@@ -117,12 +126,12 @@ def load(path, turn=False):
         img = cv2.rotate(img, cv2.ROTATE_180)
     if img.shape[1] < MIN_WIDTH:
         k = MIN_WIDTH / img.shape[1]
-        img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
+        img = warp.cubic(img, k=k)
     a = skew_angle(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
     if abs(a) >= 0.15:
         h, w = img.shape[:2]
         m = cv2.getRotationMatrix2D((w / 2, h / 2), a, 1.0)
-        img = cv2.warpAffine(img, m, (w, h), borderMode=cv2.BORDER_REPLICATE)
+        img = warp.affine(img, m, (w, h))
     return flatten(img)
 
 
@@ -171,7 +180,7 @@ def flatten(img, least=0.0012):
     quad, rect = np.float32(quad), np.float32([(0, 0), (w, 0), (w, h), (0, h)])
     if not least * w < np.abs(quad - rect).max() < 0.1 * w:
         return img
-    return cv2.warpPerspective(img, cv2.getPerspectiveTransform(quad, rect), (w, h), borderMode=cv2.BORDER_REPLICATE)
+    return warp.perspective(img, cv2.getPerspectiveTransform(quad, rect), (w, h))
 
 
 def _cluster(vals, gap):

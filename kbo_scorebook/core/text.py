@@ -2,6 +2,7 @@
 import cv2
 import numpy as np
 
+from . import warp
 from .grid import median
 
 HEIGHT, WIDTH = 48, 192
@@ -45,7 +46,7 @@ def column_inputs(image, col, rows):
     cells = []
     for y0, y1 in rows:
         c = image[max(0, y0 - my):y1 + my, max(0, x0 - mx):x1 + mx]
-        c = cv2.resize(c, (w * 2, HEIGHT * 2), interpolation=cv2.INTER_AREA if scale < .5 else cv2.INTER_CUBIC)
+        c = cv2.resize(c, (w * 2, HEIGHT * 2), interpolation=cv2.INTER_AREA) if scale < .5 else warp.cubic(c, (w * 2, HEIGHT * 2))
         grey = c.astype(np.float32).max(axis=2)  # 빨간 글씨는 옅어지고 검은 글씨만 남는다
         cells.append(grey / max(1.0, np.percentile(grey, 80)))
     form = cv2.erode(median(cells).astype(np.float32), np.ones((5, 5), np.uint8))

@@ -41,11 +41,14 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.11", "3.14"]
+        include:
+          - python: "3.12"  # OpenCV 4와 5의 판독이 같은지
+            old: opencv-python-headless==4.10.*
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -q -r requirements.txt
+      - run: pip install -q -r requirements.txt ${{ matrix.old }}
       - run: python -m unittest discover tests -t .
       - run: python tests/flow.py

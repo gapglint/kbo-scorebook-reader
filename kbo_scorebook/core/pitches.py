@@ -6,6 +6,7 @@
 import cv2
 import numpy as np
 
+from . import warp
 from .grid import brightest, median, paper
 
 HEIGHT, WIDTH = 192, 160
@@ -38,7 +39,7 @@ def _raw(grid, col, row):
         m[:, 2] += m[:, :2] @ np.float32([a, b])
     else:
         part = grid.image
-    c = cv2.warpAffine(part, m, (WIDTH * 2, HEIGHT * 2), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    c = warp.affine(part, m, (WIDTH * 2, HEIGHT * 2))
     grey = brightest(c)
     red = np.clip((c[..., 2].astype(np.float32) - np.maximum(c[..., 0], c[..., 1]) - 20) / 60, 0, 1)
     return np.where(red > .2, 1.0, grey.astype(np.float32) / paper(grey)), red, half * scale / 2
