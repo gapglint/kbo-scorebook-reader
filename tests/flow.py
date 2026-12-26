@@ -31,12 +31,10 @@ if claude:  # 붙인 그림과 똑같은 파일을 찾는다
     image = next(p for p in Path.cwd().glob("*.png") if p.read_bytes() == data)
     assert "[" in words["text"]
 else:
-    image = Path(re.search("그림: (.+)", text)[1].strip())
+    image = Path(sys.argv[sys.argv.index("-i") + 1]).resolve()
 assert image.exists(), image
 if "claude" in sys.argv:
     assert sys.argv[-1].endswith("답한다.") and sys.argv[-2] == "--system-prompt", sys.argv
-if "codex" in sys.argv:
-    assert Path(sys.argv[sys.argv.index("-i") + 1]) == image, sys.argv
 asked = json.loads(image.with_name(image.stem + ".목록.json").read_text(encoding="utf-8"))["asked"]
 values = {q["id"]: q["model"] for p in image.parent.parent.glob("*/항목.json") for q in json.loads(p.read_text(encoding="utf-8"))}
 out = "".join(f"{n} {'; '.join(values[i] for i in ids)}\\n" for n, ids in asked.items() if int(n) % 3)

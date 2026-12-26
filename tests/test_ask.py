@@ -1,3 +1,4 @@
+import json
 import subprocess
 import tempfile
 import unittest
@@ -43,6 +44,28 @@ class AskTest(unittest.TestCase):
             self.assertEqual(crew.finish(), [])
             self.assertEqual(ask.answers(t), {1: "S B H"})
         self.assertEqual(len(calls), 3)
+
+    def test_stops_at_once_when_waiting_does_not_help(self):
+        for said in ("You've hit your weekly limit · resets Mon 12:00am", "Not logged in · Please run /login"):
+            calls = []
+
+            def fake(args, **_):
+                calls.append(1)
+                return subprocess.CompletedProcess(args, 1, json.dumps({"type": "result", "result": said}), "다른 경고")
+
+            with tempfile.TemporaryDirectory() as t, mock.patch("shutil.which", return_value="claude"), mock.patch("subprocess.run", fake):
+                images = [Path(t) / f"묶음00{i}.png" for i in range(1, 5)]
+                for p in images:
+                    p.write_bytes(b"x")
+                crew = ask.Crew("claude", 1, per_hour=360000)
+                crew.send([(p, "투구", [1]) for p in images])
+                errors = crew.finish()
+            self.assertEqual(len(calls), 1)
+            self.assertIn(said, errors[0])
+
+    def test_waits_when_the_server_is_busy(self):
+        self.assertTrue(ask.LIMIT.search("API Error: 529 Overloaded.") and not ask.STOP.search("API Error: 529 Overloaded."))
+        self.assertFalse(ask.STOP.search("You've hit your 5-hour limit · resets 8:46pm (UTC)"))
 
     def test_full_holds_back_the_rest(self):
         with tempfile.TemporaryDirectory() as t:

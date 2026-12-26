@@ -21,11 +21,12 @@ import numpy as np
 from ..core import grid, labels, pitcher_table
 from . import crops, queue
 
-# 질문은 표준 입력으로 넘긴다. {image}는 그림 경로로 바뀐다
+# 질문은 표준 입력으로 넘긴다. {image}는 그림 경로로, {name}은 그림 이름으로 바뀐다(그림이 있는 폴더에서 부른다).
+# 윈도우의 codex.cmd는 경로에 &나 %가 있으면 잘못 알아들어 이름만 넘긴다
 # claude는 그림을 읽는 데 필요 없는 도구 설명과 기본 지시문을 빼고, 그림을 질문에 붙여 한 번에 답하게 한다.
 # 답은 그대로인데 한 번 부를 때 드는 토큰이 9분의 1쯤이 된다
 CLI = {"claude": "claude -p --input-format stream-json --output-format stream-json --verbose --tools= --strict-mcp-config --disable-slash-commands --setting-sources user"
-                 " --system-prompt '그림 속 야구 기록 기호를 읽어 지시한 형식으로만 답한다.'", "codex": "codex exec -i {image} --skip-git-repo-check -s read-only -", "gemini": "gemini"}
+                 " --system-prompt '그림 속 야구 기록 기호를 읽어 지시한 형식으로만 답한다.'", "codex": "codex exec -i {name} --skip-git-repo-check -s read-only -", "gemini": "gemini"}
 OLD = {"claude": "claude -p --allowedTools Read"}  # 위의 선택 항목을 모르는 예전 판
 SIZE = {"투구": (40, 8, 280), "타석": (16, 4, 340), "기록표": (40, 5, 270)}  # 한 장의 칸 수, 한 줄의 칸 수, 칸의 높이
 
@@ -136,7 +137,8 @@ def build(folder, games, names=False, kinds=tuple(ASK), full=False):
     return [(p, b["kind"], [int(n) for n in b["asked"]]) for p, b in left]
 
 
-LIMIT = re.compile(r"limit|429|한도|quota", re.I)
+LIMIT = re.compile(r"limit|429|한도|quota|529|overloaded", re.I)  # 기다리면 풀리는 것. 529는 서버가 붐빈다는 뜻
+STOP = re.compile(r"weekly limit|spend limit|budget|credit|log ?in|logged in|authenticat", re.I)  # 몇 시간 기다려서 풀리지 않는 것
 
 
 def _attached(image, text):
@@ -164,6 +166,16 @@ def _split(command):
     return shlex.split(command.replace("\\", "\\\\") if os.name == "nt" else command)
 
 
+def _find(name):
+    """실행할 파일. 없으면 None"""
+    found = shutil.which(name)
+    if name == "claude" and os.name == "nt" and (found is None or "windowsapps" in found.lower()):
+        # 설치 프로그램은 PATH를 바꾸지 않고, 예전 데스크톱 앱은 같은 이름으로 먼저 잡혀 채팅 창이 열린다
+        own = Path.home() / ".local" / "bin" / "claude.exe"
+        return str(own) if own.exists() else None
+    return found
+
+
 class Crew:
     """AI CLI 여럿을 동시에 부른다. 사진을 읽는 동안에도 묶음을 맡길 수 있다. 실패한 묶음은 답이 없는 채로 남아 다음에 다시 묻는다."""
     WAIT, PATIENCE = 20 * 60, 24  # per_hour를 정했으면 한도에 닿았을 때 이만큼(초) 쉬고 다시, 잇달아 몇 번까지
@@ -171,9 +183,11 @@ class Crew:
 
     def __init__(self, cli, at_once=3, timeout=600, per_hour=None):
         self.parts, self.old, self.timeout = _split(CLI.get(cli, cli)), _split(OLD.get(cli, "")), timeout
-        self.program = shutil.which(self.parts[0])
+        self.program = _find(self.parts[0])
         if self.program is None:
             raise SystemExit(f"AI CLI를 찾을 수 없습니다: {self.parts[0]}. 설치하고 로그인했는지 확인하세요")
+        if self.parts[0] == "claude" and os.environ.get("ANTHROPIC_API_KEY"):
+            print("ANTHROPIC_API_KEY가 설정돼 있어 구독이 아니라 API 요금으로 나갈 수 있습니다", flush=True)
         self.pool, self.work, self.failed = ThreadPoolExecutor(at_once), {}, 0
         self.gap, self.next, self.rests, self.rested, self.gate = 3600 / per_hour if per_hour else 0, 0, 0, 0, Lock()
 
@@ -189,7 +203,7 @@ class Crew:
         self.pool.shutdown()
         skipped = errors.count("")
         if skipped:
-            errors.append(f"잇달아 {self.GIVE_UP}번 실패해 {skipped}묶음은 묻지 않았습니다. 사용 한도에 닿았거나 로그인이 풀렸을 수 있습니다. 나중에 같은 명령을 다시 돌리면 남은 것만 묻습니다")
+            errors.append(f"AI가 답하지 못해 {skipped}묶음은 묻지 않았습니다. 사용 한도에 닿았거나 로그인이 풀렸을 수 있습니다. 나중에 같은 명령을 다시 돌리면 남은 것만 묻습니다")
         return [e for e in errors if e]
 
     def _try(self, batch):
@@ -198,6 +212,9 @@ class Crew:
                 start = self.next = max(self.next + self.gap, time.time())
             time.sleep(max(0, start - time.time()))
             error = self._ask(*batch)
+            if error and STOP.search(error):
+                self.failed = self.GIVE_UP
+                return error
             if error and self.gap and LIMIT.search(error):
                 self._rest(start)
                 continue
@@ -212,13 +229,13 @@ class Crew:
             if start >= self.rested:
                 self.rests, self.rested = self.rests + 1, time.time() + self.WAIT
                 self.next = self.rested - self.gap
-                print(f" 사용 한도에 닿아 {self.WAIT // 60}분 쉬었다가 이어서 합니다. 이 창을 닫지 마세요", flush=True)
+                print(f" 사용 한도에 닿았거나 서버가 붐벼 {self.WAIT // 60}분 쉬었다가 이어서 합니다. 이 창을 닫지 마세요", flush=True)
 
     def _ask(self, image, kind, numbers):
         parts = self.parts
-        args = [self.program, *(x.replace("{image}", str(image.resolve())) for x in parts[1:])]
+        args = [self.program, *(x.replace("{image}", str(image.resolve())).replace("{name}", image.name) for x in parts[1:])]
         attach = "stream-json" in parts
-        ask = _attached(image, question([kind])) if attach else f"그림: {image.resolve()}\n" + question([kind])
+        ask = _attached(image, question([kind])) if attach else ("그림은 붙여 두었다. 명령을 실행하거나 파일을 찾지 않는다.\n" if "{name}" in parts else f"그림: {image.resolve()}\n") + question([kind])
         try:
             r = subprocess.run(args, input=ask, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=self.timeout, cwd=image.parent,
                                env={"DISABLE_PROMPT_CACHING": "1"} | os.environ)  # 한 번 묻고 끝이라 저장해 두면 값만 두 배가 된다
@@ -233,7 +250,7 @@ class Crew:
         got = len(set(numbers) & set(_read(part)))
         if r.returncode or not got:
             part.unlink()
-            return f"{image.stem}: 답을 받지 못했습니다. {(r.stderr.strip() or said.strip())[-200:]}"
+            return f"{image.stem}: 답을 받지 못했습니다. {' '.join(t.strip()[-300:] for t in (r.stderr, said) if t.strip())}"
         part.replace(image.with_name(f"답{image.stem[2:]}.txt"))
         print(f" {image.stem} 답 {got}/{len(numbers)}칸", flush=True)
         return None
