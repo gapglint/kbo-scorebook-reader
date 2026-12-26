@@ -108,12 +108,22 @@ def pages(data):
     return max(1, n)
 
 
+def cut(data):
+    """끝이 잘린 JPG인지. 옛 OpenCV는 빠진 아래쪽을 회색으로 채워 말없이 연다."""
+    if data[:2] != b"\xff\xd8":
+        return False
+    at = 2
+    while data[at:at + 1] == b"\xff" and data[at + 1:at + 2] != b"\xda":  # 작은 미리보기 그림이 든 머리말을 건너뛴다
+        at += 1 if data[at + 1:at + 2] == b"\xff" else 2 + int.from_bytes(data[at + 2:at + 4], "big")
+    return data.find(b"\xff\xd9", at) < 0
+
+
 def load(path, turn=False):
     """turn: 거꾸로 찍힌 사진이면 돌려서 연다."""
     try:  # 윈도우의 cv2.imread는 한글 경로를 읽지 못한다
         data = np.fromfile(str(path), np.uint8)
         count = pages(data.tobytes()) if str(path).lower().endswith((".tif", ".tiff")) else 1
-        img = cv2.imdecode(data, cv2.IMREAD_COLOR)
+        img = None if cut(data.tobytes()) else cv2.imdecode(data, cv2.IMREAD_COLOR)
     except (OSError, cv2.error):
         img = None
     if img is not None and count > 1:
