@@ -4,7 +4,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kbo_scorebook.work import ask
+import numpy as np
+
+from kbo_scorebook.work import ask, crops, queue
 
 
 class AskTest(unittest.TestCase):
@@ -41,6 +43,17 @@ class AskTest(unittest.TestCase):
             self.assertEqual(crew.finish(), [])
             self.assertEqual(ask.answers(t), {1: "S B H"})
         self.assertEqual(len(calls), 3)
+
+    def test_full_holds_back_the_rest(self):
+        with tempfile.TemporaryDirectory() as t:
+            folder, items = Path(t) / "AI", [queue.item("가", "투구", f"{c}-{r}", "strip", "S B H") for c in range(1, 7) for r in range(1, 10)]
+            folder.mkdir()
+            for q in items:
+                crops.write(crops.tile(Path(t) / "가", *ask._key(q)), np.full((280, 200, 3), 255, np.uint8))
+            size = ask.SIZE["투구"][0]
+            self.assertEqual([len(b[2]) for b in ask.build(folder, {"가": (None, items)}, full=True)], [size])
+            self.assertEqual(len(ask.asked(folder)), size)
+            self.assertEqual([len(b[2]) for b in ask.build(folder, {"가": (None, items)})], [size, len(items) - size])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 """학습된 모델로 판독한다."""
+import hashlib
 from pathlib import Path
 
 
@@ -19,3 +20,10 @@ def use(folder):
     if not found:
         raise SystemExit(f"{folder}에 모델(base, pitches, change, text .onnx)이 없습니다")
     return found
+
+
+def mark():
+    """지금 쓰는 모델들의 지문. 한 폴더를 서로 다른 모델로 읽었는지 알아보는 데 쓴다."""
+    from . import model, pitches, text
+    files = [*model.BASE_MODEL.split(","), pitches.BASE_MODEL, pitches.CHANGE_MODEL, text.BASE_MODEL]
+    return hashlib.sha256(b"".join(hashlib.sha256(Path(f).read_bytes()).digest() for f in files if Path(f).exists())).hexdigest()[:16]

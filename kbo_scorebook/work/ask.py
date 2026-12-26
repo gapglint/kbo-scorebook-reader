@@ -61,6 +61,11 @@ def _batches(folder):
     return [(p, queue.load(p)) for p in sorted(Path(folder).glob("묶음*.목록.json"))]
 
 
+def asked(folder):
+    """이미 그림에 넣은 항목의 이름들"""
+    return {i for _, b in _batches(folder) for ids in b["asked"].values() for i in ids}
+
+
 def answers(folder):
     """{번호: 답}. 답 파일은 '답'으로 시작하는 txt면 몇 개든 된다."""
     out = {}
@@ -86,21 +91,21 @@ def cut(folder, g, items, names=False, kinds=tuple(ASK)):
         crops.write(crops.tile(folder, *k), crops.crop(g, *k, table, SIZE[k[0]][2]))
 
 
-def build(folder, games, names=False, kinds=tuple(ASK)):
-    """아직 묻지 않은 항목으로 그림을 만들고, 답이 없는 그림들을 돌려준다. games: {경기: (사진, 항목들)}. 이름은 names=True일 때만 넣는다."""
+def build(folder, games, names=False, kinds=tuple(ASK), full=False):
+    """아직 묻지 않은 항목으로 그림을 만들고, 답이 없는 그림들을 돌려준다. games: {경기: (사진, 항목들)}. 이름은 names=True일 때만 넣는다.
+    full: 그림 한 장을 채우지 못하는 나머지는 다음으로 미룬다. 덜 찬 그림도 부르는 값은 비슷하다."""
     folder, todo = Path(folder), {}
-    old = _batches(folder)
-    asked = {i for _, b in old for ids in b["asked"].values() for i in ids}
+    old, already = _batches(folder), asked(folder)
     for game, (_, items) in games.items():
         for q in items:
-            if q["ai"] is None and q["human"] is None and not q.get("ref") and q["id"] not in asked and q["kind"] in kinds and (names or q["field"] != "name"):
+            if q["ai"] is None and q["human"] is None and not q.get("ref") and q["id"] not in already and q["kind"] in kinds and (names or q["field"] != "name"):
                 kind, *rest = _key(q)
                 todo.setdefault((kind, game, *rest), []).append(q)
     number = max((int(n) for _, b in old for n in b["asked"]), default=0)
     made, last, used = len(old), (None, None, None), []
     for kind, (size, across, height) in SIZE.items():
         mine = [(k, v) for k, v in todo.items() if k[0] == kind]
-        for i in range(0, len(mine), size):
+        for i in range(0, len(mine) // size * size if full else len(mine), size):
             tiles, asks = [], {}
             for (_, game, key, field), qs in mine[i:i + size]:
                 path = crops.tile(folder.parent / game, kind, key, field)

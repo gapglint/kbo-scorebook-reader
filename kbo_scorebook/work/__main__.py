@@ -21,7 +21,7 @@ from pathlib import Path
 from .. import predict
 from ..__main__ import roster
 from ..train.label import IMAGES
-from . import ask, compare, learn, queue, read, result, review, sample, split, tidy
+from . import ask, awake, compare, learn, queue, read, result, review, sample, split, tidy
 from .desk import Desk
 
 MANY = 30
@@ -33,6 +33,7 @@ def several(ap, a, typed):
     if a.sample or a.ask_only or a.learn or a.export:
         ap.error("이 일은 폴더 하나씩 하세요")
     rest, bad = [x for x in sys.argv[1:] if x not in typed], []
+    awake.keep()
     everything = a.folder
     if a.review:  # 볼 것이 없는 폴더의 화면은 열지 않는다
         a.folder = [f for f in a.folder if (d := Desk(f)).waiting() or any(not (d.check / p.stem / "항목.json").exists() for p in d.photos())]
@@ -157,16 +158,22 @@ def main():
         return
     if len({p.stem for p in photos}) < len(photos):
         raise SystemExit("확장자만 다른 같은 이름의 사진이 있습니다. 이름을 바꿔 주세요")
+    awake.keep()
+    mine, noted = predict.mark(), check / "모델.json"
+    before = queue.load(noted) if noted.exists() else mine
+    if before != mine and any((check / p.stem / "항목.json").exists() for p in photos):
+        print("주의: 이 폴더의 앞 사진들은 다른 모델로 읽었습니다. 새 사진만 지금 모델로 읽습니다. 모두 새 모델로 읽으려면 사진을 새 폴더에 넣으세요")
+    queue.save(noted, mine)
     asks = check / "AI"
     asks.mkdir(parents=True, exist_ok=True)
     agents = a.agents or min(16, max(3, (os.cpu_count() or 1) // 3))
     crew = ask.Crew(a.ai, agents, per_hour=a.per_hour) if a.ai and not a.read_first else None
 
-    def send(games):
+    def send(games, full=False):
         """읽기가 끝나기를 기다리지 않고 AI에 맡긴다."""
-        crew.send(ask.build(asks, games, a.ai_names, a.only))
+        crew.send(ask.build(asks, games, a.ai_names, a.only, full))
 
-    failed, fresh = [], {}
+    failed, fresh, new = [], {}, 0
     for p, e in read.read_all([p for p in photos if not (check / p.stem / "항목.json").exists()], check, names, models, a.jobs,
                               (a.ai_names, tuple(a.only)) if a.ai or a.ask_only or a.read_first else None, desk.refs, a.pitches):
         if e:
@@ -174,9 +181,11 @@ def main():
             print(f"읽지 못함: {p.name}: {e}")
         elif crew:
             fresh[p.stem] = p, desk.items(p.stem)
-            if len(fresh) >= max(TOGETHER[0], min(TOGETHER[1], len(photos) // 8)):
-                send(fresh)
-                fresh = {}
+            new += 1
+            if new >= max(TOGETHER[0], min(TOGETHER[1], len(photos) // 8)):
+                send(fresh, full=True)
+                done, new = ask.asked(asks), 0
+                fresh = {g: v for g, v in fresh.items() if any(q["id"] not in done for q in v[1])}  # 그림을 채우지 못해 미룬 것
     games = desk.games()
 
     def collect():

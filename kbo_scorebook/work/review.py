@@ -78,9 +78,9 @@ def serve(desk, port=0, show=True):
 
     def picture(game, q):
         g = desk.grid(game)
-        if game not in tables:
+        if q["kind"] == "기록표" and game not in tables:
             tables[game] = pitcher_table.find(g)
-        return cv2.imencode(".png", crops.crop(g, q["kind"], q["key"], q["field"], tables[game]))[1].tobytes()
+        return cv2.imencode(".png", crops.crop(g, q["kind"], q["key"], q["field"], tables.get(game)))[1].tobytes()
 
     def listing():
         out = [{**q, "game": g, "title": queue.KOREAN.get(q["field"]) or TITLES[q["field"]], "choices": choices(q["field"])}

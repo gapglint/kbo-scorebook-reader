@@ -13,7 +13,7 @@ button,select,input{font:inherit;color:inherit;background:var(--card);border:1px
 button{cursor:pointer}button:hover{border-color:var(--go)}:focus-visible{outline:3px solid var(--go);outline-offset:2px}
 .read{display:grid;gap:8px;margin:16px 0}.read button{text-align:left;display:flex;justify-content:space-between;gap:12px}
 .read span{color:var(--soft);white-space:nowrap}.read strong{font-family:Consolas,monospace;font-size:18px;overflow-wrap:anywhere}
-.keys{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.keys button{min-width:48px;padding:8px}
+.read mark{background:#ffe08a;color:#1d2733;border-radius:3px;padding:0 3px}.keys{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.keys button{min-width:48px;padding:8px}
 .row{display:flex;gap:8px}.row input,.row select{flex:1;min-width:0}.go{background:var(--go);color:var(--card);border-color:var(--go)}
 nav{display:flex;gap:8px;margin-top:20px}nav button{flex:1}#msg{min-height:24px;color:var(--ok)}
 @media(max-width:800px){main{grid-template-columns:1fr}}
@@ -26,6 +26,14 @@ const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.ap
 const KEYS=[["S","○ 스트라이크"],["W","⊖ 헛스윙"],["F","△ 파울"],["B","∖ 볼"],["H","θ 타격"],["C","투수 교체"],["-","가로선"],["X","고의4구"],["BW","번트 헛스윙"],["BF","번트 파울"],["V","시간 위반"],["P1","견제 1루"],["P2","견제 2루"],["P3","견제 3루"]];
 let items=[],at=0;
 const name=(q,v)=>v==null?"묻지 않음":v==="?"?"모르겠음":v===""?"(투구 없음)":q.choices?.[v]??v;
+// 다음 칸들의 그림을 미리 받아 둔다. 새 경기의 첫 칸은 사진을 여느라 1초 가까이 걸린다
+const got=new Map(),pic=q=>{if(!got.has(q.id)){const p=fetch("/image/"+encodeURIComponent(q.id)+"/"+T,{headers:H}).then(r=>{if(!r.ok)throw 0;return r.blob()}).then(b=>URL.createObjectURL(b));p.catch(()=>got.delete(q.id));got.set(q.id,p);
+  if(got.size>40){const[k,v]=got.entries().next().value;got.delete(k);v.then(u=>URL.revokeObjectURL(u),()=>{})}}return got.get(q.id)};
+const ahead=async()=>{const now=items[at];for(const q of items.slice(at+1,at+5)){try{await pic(q)}catch{return}if(items[at]!==now)return}};
+// 두 판독에서 서로 다른 기호만 표시한다
+function marked(q,v,w){if(q.field!=="strip"||v==null||w==null||v==="?"||w==="?"||v===w)return[name(q,v)];const a=v.split(" "),b=w.split(" "),n=a.length,m=b.length,L=Array.from({length:n+1},()=>Array(m+1).fill(0));
+  for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)L[i][j]=a[i]===b[j]?L[i+1][j+1]+1:Math.max(L[i+1][j],L[i][j+1]);
+  const out=[];let i=0,j=0;while(i<n){if(j<m&&a[i]===b[j]){out.push(a[i]+" ");i++;j++}else if(j<m&&L[i][j+1]>L[i+1][j])j++;else{out.push(el("mark",{textContent:a[i]||"(투구 없음)"})," ");i++}}return out}
 const OFF="검수 프로그램이 꺼져 있습니다. 지금까지 고른 값은 저장돼 있습니다. AI에게 \"검수 켜줘\"라고 하거나 검수하기 파일을 더블클릭한 뒤 이 화면을 새로 고치세요.";
 let over=false;
 const stop=t=>{over=true;$("#end").disabled=true;$("#main").replaceChildren(el("section",{},el("h1",{textContent:t[0]}),el("p",{textContent:t[1]})))};
@@ -48,8 +56,9 @@ function draw(msg=""){head();
   if(q.field==="strip"){for(const [k,t] of KEYS)keys.append(el("button",{textContent:k,title:t,onclick:()=>{box.value=k==="-"?box.value.trimEnd()+"-":(box.value.trimEnd()+" "+k).trim()}}));
     keys.append(el("button",{textContent:"지우기",onclick:()=>{box.value=box.value.trim().split(" ").slice(0,-1).join(" ")}}))}
   const read=el("div",{className:"read"});
-  for(const [w,v,n] of [["모델",q.model,1],["AI",q.ai,2]])read.append(el("button",{disabled:v==null||v==="?",onclick:()=>send(v)},el("strong",{textContent:name(q,v)}),el("span",{textContent:`${w} (${n})`})));
-  $("#main").replaceChildren(el("figure",{},el("img",{alt:"원본 칸",src:"/image/"+encodeURIComponent(q.id)+"/"+T})),
+  for(const [w,v,n,o] of [["모델",q.model,1,q.ai],["AI",q.ai,2,q.model]])read.append(el("button",{disabled:v==null||v==="?",onclick:()=>send(v)},el("strong",{},...marked(q,v,o)),el("span",{textContent:`${w} (${n})`})));
+  const img=el("img",{alt:"원본 칸"});pic(q).then(u=>{img.src=u},()=>{img.alt="그림을 받지 못했습니다. 앞뒤로 넘겼다가 돌아오세요"});ahead();
+  $("#main").replaceChildren(el("figure",{},img),
    el("section",{},el("h1",{textContent:q.title}),el("p",{textContent:q.kind==="기록표"?`${q.game} · ${a}`:`${q.game} · ${a}번째 열 ${b}번 타자`}),
     q.human!=null?el("p",{textContent:"확정한 값: "+name(q,q.human)}):"",read,keys,put,
     el("nav",{},el("button",{id:"back",textContent:"← 앞",disabled:!at,onclick:()=>{at--;draw()}}),el("button",{textContent:"모르겠음",onclick:()=>send("?")}),el("button",{id:"fore",textContent:"뒤 →",disabled:at>=items.length-1,onclick:()=>{at++;draw()}})),
