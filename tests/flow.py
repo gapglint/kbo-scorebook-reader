@@ -101,6 +101,17 @@ with tempfile.TemporaryDirectory() as t:
     assert review("--sample", "5", b) == 5
     assert "5개 확인" in (b / "결과/표본정확도.txt").read_text(encoding="utf-8")
 
+    origin = root / "원본"
+    for year in ("2001", "2002"):
+        (origin / year).mkdir(parents=True)
+        shutil.copy(photo, origin / year / "개막전.jpg")
+    run("--split", origin, "--size", "1", root / "나눔")
+    assert [p.relative_to(root / "나눔").as_posix() for p in sorted((root / "나눔").glob("*/넣기/*.jpg"))] == ["묶음001/넣기/2001_개막전.jpg", "묶음002/넣기/2002_개막전.jpg"]
+    assert "0장을 새로" in run("--split", origin, "--size", "1", root / "나눔")
+    run("--pitches", root / "나눔" / "묶음*")
+    assert [q["폴더"] for q in table(root / "나눔/모은결과/전체요약.csv")] == ["묶음001", "묶음002"]
+
+    assert run("--left", root / "나눔" / "묶음*").count("검수할 항목") == 2
     c = root / "전부"
     (c / "넣기").mkdir(parents=True)
     shutil.copy(photo, c / "넣기/셋째 경기.jpg")

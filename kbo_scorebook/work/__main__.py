@@ -12,6 +12,7 @@
   python -m kbo_scorebook.work --export             학습된 모델과 점수표만 모델공유.zip으로 묶는다
 """
 import argparse
+import glob
 import subprocess
 import sys
 from pathlib import Path
@@ -19,24 +20,32 @@ from pathlib import Path
 from .. import predict
 from ..__main__ import roster
 from ..train.label import IMAGES
-from . import ask, compare, learn, queue, read, result, review, sample, tidy
+from . import ask, compare, learn, queue, read, result, review, sample, split, tidy
 from .desk import Desk
 
 MANY = 30
 TOGETHER = 20  # 사진을 이만큼 읽을 때마다 AI에 맡긴다. 너무 적으면 그림에 빈자리가 많아 토큰이 더 든다
 
 
-def several(ap, a):
+def several(ap, a, typed):
     """폴더를 하나씩 끝까지 돌린다. 한 폴더가 CPU를 모두 쓰므로 동시에 돌리지 않는다."""
-    if a.review or a.sample or a.ask_only or a.learn or a.export:
+    if a.sample or a.ask_only or a.learn or a.export:
         ap.error("이 일은 폴더 하나씩 하세요")
-    rest, bad = [x for x in sys.argv[1:] if x not in a.folder], []
+    rest, bad = [x for x in sys.argv[1:] if x not in typed], []
+    everything = a.folder
+    if a.review:  # 볼 것이 없는 폴더의 화면은 열지 않는다
+        a.folder = [f for f in a.folder if (d := Desk(f)).waiting() or any(not (d.check / p.stem / "항목.json").exists() for p in d.photos())]
+        if not a.folder:
+            print("검수할 것이 없습니다")
+            return
     for n, folder in enumerate(a.folder, 1):
         print(f"\n=== {n}/{len(a.folder)} {folder}", flush=True)
         if subprocess.run([sys.executable, "-m", "kbo_scorebook.work", *rest, folder]).returncode:
             bad.append(folder)
+    if a.left or a.clean:
+        return
     place = Path(a.folder[0]).resolve().parent / "모은결과"
-    result.gather(a.folder, place)
+    result.gather(everything, place)
     print(f"\n모든 폴더의 요약과 투수별 투구수: {place}")
     if bad:
         raise SystemExit(f"\n끝까지 돌지 못한 폴더: {', '.join(bad)}. 같은 명령을 다시 돌리면 이어서 합니다")
@@ -79,6 +88,8 @@ def main():
     ap.add_argument("--pitches", action="store_true", help="투구 종류만 읽는다. 타석 결과와 투수 기록표는 묻지 않아 빠르고 검수할 것도 적다")
     ap.add_argument("--review", action="store_true", help="검수 화면을 연다")
     ap.add_argument("--sample", type=int, nargs="?", const=200, help="확정된 투구 칸을 무작위로 뽑아(기본 200칸) 사람이 확인하고 실제로 틀린 비율을 잰다")
+    ap.add_argument("--split", metavar="원본폴더", help="원본 폴더의 사진을 하위 폴더까지 찾아 작업폴더/묶음001, 묶음002, ...에 나눠 담는다. 원본은 그대로 둔다")
+    ap.add_argument("--size", type=int, default=500, help="--split에서 묶음 하나에 담을 사진 수(기본 500)")
     ap.add_argument("--left", action="store_true", help="검수할 것이 얼마나 쌓였는지만 본다")
     ap.add_argument("--learn", action="store_true", help="검수를 마친 기록지로 추가 학습한다")
     ap.add_argument("--clean", action="store_true", help="답을 받은 질문 그림만 지운다")
@@ -90,8 +101,18 @@ def main():
     ap.add_argument("--port", type=int, default=8765, help="검수 화면 주소의 번호")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args()
+    if a.split:
+        if len(a.folder) > 1 or a.size < 1:
+            ap.error("--split 원본폴더 작업폴더 처럼 쓰세요")
+        boxes = split.split(a.split, a.folder[0], a.size)
+        print(f"묶음 {len(boxes)}개: {Path(a.folder[0]) / '묶음001'} 부터. 모두 읽기: --pitches --ai claude \"{Path(a.folder[0]) / '묶음*'}\"")
+        return
+    typed = set(a.folder)
+    a.folder = [x for f in a.folder for x in (sorted(p for p in glob.glob(f) if Path(p).is_dir()) if "*" in f else [f])]  # 윈도우는 *를 풀어 주지 않는다
+    if not a.folder:
+        raise SystemExit("맞는 폴더가 없습니다")
     if len(a.folder) > 1:
-        return several(ap, a)
+        return several(ap, a, typed)
     a.folder = a.folder[0]
     if a.sample:
         return check_sample(a)
@@ -120,7 +141,10 @@ def main():
     if models:
         print("추가 학습한 모델 사용:", ", ".join(predict.use(models)))
     photos = desk.photos()
-    other = [p.name for p in inbox.iterdir() if p.suffix.lower() not in (*IMAGES, ".txt") and not p.name.startswith(".")]
+    inner = [p.name for p in inbox.iterdir() if p.is_dir()]
+    if inner:
+        print(f"넣기 안의 하위 폴더는 보지 않습니다: {', '.join(inner[:5])}. 사진을 넣기에 바로 넣거나 --split으로 나누세요")
+    other = [p.name for p in inbox.iterdir() if p.is_file() and p.suffix.lower() not in (*IMAGES, ".txt") and not p.name.startswith(".")]
     if other:
         print(f"읽을 수 없는 파일: {', '.join(other)}. 사진 형식({' '.join(sorted(IMAGES))})으로 바꿔 넣으세요")
     if not photos:
