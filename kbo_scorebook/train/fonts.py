@@ -15,6 +15,8 @@ LATIN = ("architects-daughter", "caveat", "covered-by-your-grace", "gaegu", "gam
          "indie-flower", "kalam", "nanum-pen-script", "nothing-you-could-do", "patrick-hand", "poor-story", "reenie-beanie",
          "shadows-into-light")
 
+MAJOR = "5."  # 6판부터는 여기서 쓰는 .woff가 들어 있지 않다
+
 
 def get(url):
     with urllib.request.urlopen(url, timeout=60) as r:
@@ -30,7 +32,8 @@ def main():
         want = [f"{name}-{s}-400-normal.woff" for s, names in (("korean", KOREAN), ("latin", LATIN)) if name in names]
         if all((out / w).exists() for w in want):
             continue
-        info = json.loads(get(f"https://registry.npmjs.org/@fontsource/{name}/latest"))
+        versions = json.loads(get(f"https://registry.npmjs.org/@fontsource/{name}"))["versions"]
+        info = versions[max((v for v in versions if v.startswith(MAJOR) and "-" not in v), key=lambda v: [int(n) for n in v.split(".")])]
         with tarfile.open(fileobj=io.BytesIO(get(info["dist"]["tarball"]))) as t:
             for w in want:
                 (out / w).write_bytes(t.extractfile(f"package/files/{w}").read())

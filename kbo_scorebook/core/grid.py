@@ -73,12 +73,30 @@ def skew_angle(gray):
     return best
 
 
+def pages(data):
+    """TIF 파일에 든 쪽수. TIF가 아니면 1"""
+    order = {b"II": "little", b"MM": "big"}.get(data[:2])
+    if order is None or int.from_bytes(data[2:4], order) != 42:
+        return 1
+    at, n, seen = int.from_bytes(data[4:8], order), 0, set()
+    while at and at not in seen and at + 2 <= len(data):
+        seen.add(at)
+        n += 1
+        end = at + 2 + 12 * int.from_bytes(data[at:at + 2], order)
+        at = int.from_bytes(data[end:end + 4], order)
+    return max(1, n)
+
+
 def load(path, turn=False):
     """turn: 거꾸로 찍힌 사진이면 돌려서 연다."""
     try:  # 윈도우의 cv2.imread는 한글 경로를 읽지 못한다
-        img = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)
+        data = np.fromfile(str(path), np.uint8)
+        count = pages(data.tobytes()) if str(path).lower().endswith((".tif", ".tiff")) else 1
+        img = cv2.imdecode(data, cv2.IMREAD_COLOR)
     except (OSError, cv2.error):
         img = None
+    if img is not None and count > 1:
+        raise GridError(f"{count}쪽짜리 TIF입니다. 첫 쪽만 읽히지 않도록 한 쪽씩 나눠 저장하세요")
     if img is None:
         raise GridError("이미지를 읽을 수 없습니다. 파일이 깨졌거나 사진이 아닙니다")
     if img.shape[0] > img.shape[1]:
