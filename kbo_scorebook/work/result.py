@@ -97,7 +97,7 @@ def write(folder, name, d, items, wrong=None):
     state = "확인 필요" if waiting else "고객사 확인" if asks else "완료"
     return [name, state, len(rows), sum(t["pitches"] for t in counted), " · ".join(str(t["pitches"]) for t in counted),
             done.count("모델과 AI 일치"), done.count("사람"), sum(q["human"] is None for q in left), " / ".join(notes), done.count("기존 기록과 일치"),
-            "없음" if wrong is None else "모두 맞음" if not wrong else " / ".join(f"{a}: 읽은 값 {b}, 기존 {c}" for a, b, c in wrong)]
+            "없음" if wrong is None else "모두 맞음" if not wrong else " / ".join(f"{a}: 읽은 값 {b}, 기존 {c}" for a, b, c in wrong), done.count(queue.RULE)]
 
 
 _asks, _balls, _counts = {}, {}, {}  # 경기마다 고객사에 물어볼 줄, 투구 한 개에 한 줄, 투수 한 명에 한 줄
@@ -111,7 +111,7 @@ def summary(folder, lines):
     asks = [r for q in lines for r in _asks.get(q[0], ())] + [[q[0], "사진 전체", "", "", "", q[8]] for q in lines if q[1] == "읽지 못함"]
     _csv(Path(folder) / "고객사확인.csv", ["경기", "위치", "항목", "읽은 값", "기존 기록", "이유"], asks)
     _csv(Path(folder) / "전체요약.csv", ["경기", "상태", "칸", "투구수", "투수별 투구수", "AI와 일치해 확정", "사람이 확정", "남은 확인", "맞지 않는 곳", "기존 기록과 맞아 확정",
-                                                 "기존 기록과 비교"], lines)
+                                                 "기존 기록과 비교", "규칙으로 확정"], lines)
 
 
 TOGETHER = ("전체요약.csv", "투수별투구수.csv", "고객사확인.csv")

@@ -195,7 +195,12 @@ def decode(found, result=None):
             "sure": bool(o[0][P.NAMES.index(k)] >= .5 * o[0].sum() and abs(o[1] - .5) > .1)} for k, o in seq]
     ok = _fits(state, last, result) and not any(_broken(seq)) and margin > MARGIN
     return {"pitches": out, "count": sum(p["kind"] in P.PITCHES for p in out), "margin": round(float(min(margin, 99)), 2),
-            "unsure": not ok or not all(p["sure"] for p in out)}
+            "unsure": not ok or not all(p["sure"] for p in out), "found": found}
+
+
+def seen(found):
+    """모델이 본 봉우리들을 저장할 수 있게 줄인 것: [({종류: 확률}, 가로선일 확률, 아무것도 아닐 확률)]"""
+    return [[{k: round(float(v), 4) for k, v in zip(P.NAMES, o[0]) if v > 1e-3}, round(float(o[1]), 3), round(max(0.0, float(1 - o[0].sum())), 4)] for o in found]
 
 
 def _broken(seq):

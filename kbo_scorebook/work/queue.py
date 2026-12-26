@@ -8,6 +8,7 @@ from pathlib import Path
 from ..core import labels, pitches as P
 
 UNKNOWN = "?"
+RULE = "검수로 확인된 규칙"  # trust.py
 MOVES = ("second", "third", "home")
 RESULT = ("out", "strikeout", "single", "double", "triple", "home_run", "walk", "intentional_walk", "hit_by_pitch", "error", "fielders_choice",
           "interference", "sac_bunt", "sac_fly", "strikeout_reached")
@@ -76,6 +77,8 @@ def settled(q):
         return q["model"], "모델과 AI 일치"
     if q.get("ref"):
         return q["model"], "기존 기록과 일치"
+    if q.get("rule") is not None:
+        return q["rule"], RULE
     return None, None
 
 

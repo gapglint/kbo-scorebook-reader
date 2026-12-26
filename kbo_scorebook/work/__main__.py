@@ -16,12 +16,13 @@ import glob
 import os
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 from .. import predict
 from ..__main__ import roster
 from ..train.label import IMAGES
-from . import ask, awake, compare, learn, queue, read, result, review, sample, split, tidy
+from . import ask, awake, compare, learn, queue, read, result, review, sample, split, tidy, trust
 from .desk import Desk
 
 MANY = 30
@@ -36,7 +37,7 @@ def several(ap, a, typed):
     awake.keep()
     everything = a.folder
     if a.review:  # 볼 것이 없는 폴더의 화면은 열지 않는다
-        a.folder = [f for f in a.folder if (d := Desk(f)).waiting() or any(not (d.check / p.stem / "항목.json").exists() for p in d.photos())]
+        a.folder = [f for f in a.folder if (d := Desk(f, not a.no_rules)).waiting() or any(not (d.check / p.stem / "항목.json").exists() for p in d.photos())]
         if not a.folder:
             print("검수할 것이 없습니다")
             return
@@ -96,6 +97,7 @@ def main():
     ap.add_argument("--sample", type=int, nargs="?", const=200, help="확정된 투구 칸을 무작위로 뽑아(기본 200칸) 사람이 확인하고 실제로 틀린 비율을 잰다")
     ap.add_argument("--split", metavar="원본폴더", help="원본 폴더의 사진을 하위 폴더까지 찾아 작업폴더/묶음001, 묶음002, ...에 나눠 담는다. 원본은 그대로 둔다")
     ap.add_argument("--size", type=int, default=500, help="--split에서 묶음 하나에 담을 사진 수(기본 500)")
+    ap.add_argument("--no-rules", action="store_true", help="검수로 확인된 규칙으로 정하지 않고, 모델과 AI가 다른 칸을 모두 사람이 본다")
     ap.add_argument("--left", action="store_true", help="검수할 것이 얼마나 쌓였는지만 본다")
     ap.add_argument("--learn", action="store_true", help="검수를 마친 기록지로 추가 학습한다")
     ap.add_argument("--clean", action="store_true", help="답을 받은 질문 그림만 지운다")
@@ -122,12 +124,15 @@ def main():
     a.folder = a.folder[0]
     if a.sample:
         return check_sample(a)
-    desk = Desk(a.folder)
+    desk = Desk(a.folder, not a.no_rules)
     root, inbox, check, out = desk.root, desk.inbox, desk.check, desk.out
     if a.left:
         left = desk.waiting()
         new = [p.name for p in desk.photos() if not (check / p.stem / "항목.json").exists()]
         print(f"검수할 항목 {sum(left.values())}개" + "".join(f"\n  {g}: {n}개" for g, n in left.items()) + f"\n아직 읽지 않은 사진 {len(new)}장")
+        kinds = Counter(k for _, items in desk.games().values() for q in items if q["human"] is None and queue.settled(q)[1] is None and (k := trust.sort(q)))
+        if kinds or desk.table:
+            print("모델과 AI가 다른 칸의 종류\n" + trust.report(desk.table, kinds))
         return
     if a.review and review.running(root, a.port, not a.no_browser):
         return
@@ -164,6 +169,7 @@ def main():
     if before != mine and any((check / p.stem / "항목.json").exists() for p in photos):
         print("주의: 이 폴더의 앞 사진들은 다른 모델로 읽었습니다. 새 사진만 지금 모델로 읽습니다. 모두 새 모델로 읽으려면 사진을 새 폴더에 넣으세요")
     queue.save(noted, mine)
+    desk.near()
     asks = check / "AI"
     asks.mkdir(parents=True, exist_ok=True)
     agents = a.agents or min(16, max(3, (os.cpu_count() or 1) // 3))
@@ -218,7 +224,7 @@ def main():
         for q in lines if len(lines) <= MANY else ():  # 많으면 요약 파일로 본다
             print(f"{q[0]}: 투구 {q[3]} (투수별 {q[4]}) | 남은 항목 {q[7]}" + (f" | {q[8]}" if q[8] else ""))
         print(f"\n기록지 {len(lines)}장 | 확정: AI와 일치 {sum(q[5] for q in lines)}, 사람 {sum(q[6] for q in lines)}"
-              f", 기존 기록과 일치 {sum(q[9] for q in lines)}"
+              f", 기존 기록과 일치 {sum(q[9] for q in lines)}, 검수로 확인된 규칙 {sum(q[11] for q in lines)}"
               f" | 검수할 항목 {sum(desk.waiting().values())}개\n결과: {out / '전체요약.csv'}")
 
     if desk.refs:

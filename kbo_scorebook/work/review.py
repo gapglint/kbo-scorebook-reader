@@ -14,7 +14,7 @@ import cv2
 
 from ..core import labels, pitcher_table
 from ..predict.pitcher_table import TITLES
-from . import crops, queue
+from . import crops, queue, trust
 
 RESULTS = {"out": "아웃", "strikeout": "삼진", "single": "1루타", "double": "2루타", "triple": "3루타", "home_run": "홈런", "walk": "볼넷",
            "intentional_walk": "고의4구", "hit_by_pitch": "몸에 맞는 공", "error": "실책", "fielders_choice": "야수선택", "sac_bunt": "희생번트",
@@ -83,9 +83,10 @@ def serve(desk, port=0, show=True):
         return cv2.imencode(".png", crops.crop(g, q["kind"], q["key"], q["field"], tables.get(game)))[1].tobytes()
 
     def listing():
-        out = [{**q, "game": g, "title": queue.KOREAN.get(q["field"]) or TITLES[q["field"]], "choices": choices(q["field"])}
+        out = [{**{k: v for k, v in q.items() if k != "seen"}, "game": g, "sort": trust.sort(q), "title": queue.KOREAN.get(q["field"]) or TITLES[q["field"]], "choices": choices(q["field"])}
                for g, (_, items) in desk.games().items() for q in items if q["human"] is not None or queue.settled(q)[1] is None]
-        return sorted(out, key=lambda q: q["ai"] is None and q["field"] != "name")  # AI가 아직 안 본 것은 뒤로
+        first = trust.teach(out, desk.table) if desk.rules else {}
+        return sorted(out, key=lambda q: (first.get(q["id"], len(first)), q["ai"] is None and q["field"] != "name"))  # AI가 아직 안 본 것은 뒤로
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, body, kind="application/json", code=200):

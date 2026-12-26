@@ -2,17 +2,18 @@
 
   확인/경기/항목.json  애매한 항목과 모델·AI의 값. 읽는 쪽만 쓴다
   확인/경기/사람.json  사람이 고른 값. 검수 화면만 쓴다
+  확인/규칙.json       모델과 AI가 다른 칸의 종류마다 누가 맞았는지 센 것
 """
 from pathlib import Path
 from threading import RLock
 
 from ..core import grid, labels
 from ..train.label import IMAGES
-from . import compare, queue, result
+from . import compare, queue, result, trust
 
 
 class Desk:
-    def __init__(self, root):
+    def __init__(self, root, rules=True):
         self.root = self.place = Path(root)  # place: 어느 검수 화면인지 가리는 자리
         self.inbox, self.check, self.out, self.study = (self.root / n for n in ("넣기", "확인", "결과", "학습자료"))
         for p in (self.inbox, self.check, self.out, self.study):
@@ -20,6 +21,9 @@ class Desk:
         self.sampled = self.check / "표본.json"
         self.refs = compare.load(self.root)  # 기존 기록
         self._fixed = 0, {}
+        self.rules = rules  # False면 규칙으로 정하지 않고 모두 사람이 본다
+        self.table = {}
+        self.near()
         self.grids, self.lock = {}, RLock()
 
     def photos(self):
@@ -37,7 +41,35 @@ class Desk:
                 out.append({k: s[k] for k in ("id", "kind", "key", "field", "model", "ai", "human")})
             elif q["human"] is None:
                 q["human"] = s["human"]
+        trust.mark(out, self.table if self.rules else {})
         return out
+
+    def near(self):
+        """옆 폴더에서 사람이 고른 것도 센다. 다른 모델로 읽은 폴더는 빼고."""
+        mine, model = self.check / "규칙.json", self.check / "모델.json"
+        self.model = queue.load(model) if model.exists() else None
+        self.others, own = [], {}
+        for p in sorted(self.root.resolve().parent.glob("*/확인/규칙.json")):
+            v = queue.load(p)
+            if v["모델"] != self.model:
+                continue
+            if p == mine.resolve():
+                own = v["센 것"]
+            else:
+                self.others.append(v["센 것"])
+        self.table = trust.add([own, *self.others])
+
+    def learn(self, games):
+        """사람이 고른 답으로 종류마다 다시 세고, 확인된 종류를 항목에 적는다."""
+        picked = {q["id"]: q["human"] for q in queue.load(self.sampled) if q["human"] is not None} if self.sampled.exists() else {}
+        own = trust.count({g: items for g, (_, items) in games.items()}, picked)
+        path = self.check / "규칙.json"
+        if own and (not path.exists() or queue.load(path) != {"모델": self.model, "센 것": own}):
+            queue.save(path, {"모델": self.model, "센 것": own})
+        self.table = trust.add([own, *self.others])
+        for _, items in games.values():
+            trust.mark(items, self.table if self.rules else {})
+        return games
 
     def fixed(self):
         """{경기: 표본 확인에서 고친 칸들}"""
@@ -52,7 +84,7 @@ class Desk:
 
     def games(self):
         """읽기를 마친 경기만 {경기: (사진, 항목들)}"""
-        return {p.stem: (p, self.items(p.stem)) for p in self.photos() if (self.check / p.stem / "항목.json").exists()}
+        return self.learn({p.stem: (p, self.items(p.stem)) for p in self.photos() if (self.check / p.stem / "항목.json").exists()})
 
     def grid(self, game):
         with self.lock:

@@ -113,7 +113,7 @@ def main():
     table = print_table(g, rows, roster(a.roster))
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
-            json.dump({"plate_appearances": [asdict(p) for p in pas], "issues": issues, "pitches": rows,
+            json.dump({"plate_appearances": [asdict(p) for p in pas], "issues": issues, "pitches": [{k: v for k, v in q.items() if k != "found"} for q in rows],
                        "pitchers": pitches.by_pitcher(rows), "pitcher_table": table}, f,
                       ensure_ascii=False, indent=1)
 

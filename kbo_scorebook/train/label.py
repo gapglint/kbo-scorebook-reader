@@ -20,10 +20,12 @@ def llm_readings(g, model=None):
         return trace.refine_all(g, list(zip(cols, got)))
 
 
-def extra(g, got, names=(), only=False):
-    """투구란과 투수 기록표의 초벌. only: 투구란만"""
+def extra(g, got, names=(), only=False, seen=None):
+    """투구란과 투수 기록표의 초벌. only: 투구란만. seen: 주면 애매한 투구 칸마다 (모델이 본 것, 타석 결과)를 담는다"""
     from ..predict import pitcher_table, pitches
     rows = pitches.in_order(g, got, game.assemble(got))
+    if seen is not None:
+        seen.update({f"{q['column'] + 1}-{q['slot']}": (pitches.seen(q["found"]), q["result"]) for q in rows if q["unsure"]})
     table = [] if only else pitcher_table.read_table(g, names) or []
     pitcher_table.choose_pitches(table, pitches.by_pitcher(rows))
     return {"pitches": {f"{q['column'] + 1}-{q['slot']}": q["text"] + (" ?" if q["unsure"] else "") for q in rows},

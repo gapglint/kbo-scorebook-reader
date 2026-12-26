@@ -18,9 +18,13 @@ def draft(path, out, names, asks=None, ref=None, only=False):
     g, got, turned, sure = model.read_photo(path)
     if not got:
         raise grid.GridError("타석을 하나도 읽지 못했습니다. 사진이 흐리거나 빈 용지입니다")
-    labels.save_sheet(out / "초벌.json", path, [(c + 1, r) for c, r in got], "model", turned=turned, confidence=round(sure, 3), **extra(g, got, compare.names(ref) or names, only))
+    seen = {}
+    labels.save_sheet(out / "초벌.json", path, [(c + 1, r) for c, r in got], "model", turned=turned, confidence=round(sure, 3), **extra(g, got, compare.names(ref) or names, only, seen))
     d = labels.load_sheet(out / "초벌.json")
     items = queue.make(path.stem, d)
+    for q in items:
+        if q["kind"] == "투구" and q["key"] in seen:
+            q["seen"], q["result"] = seen[q["key"]]
     if only:
         items = [q for q in items if q["kind"] == "투구"]
     if ref:

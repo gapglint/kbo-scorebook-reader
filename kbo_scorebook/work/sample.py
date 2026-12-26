@@ -3,15 +3,16 @@
 뽑은 칸과 답은 확인/표본.json에 남는다. 다시 켜면 같은 칸을 이어서 보고, 틀린 칸은 결과에도 고쳐진다.
 """
 import difflib
-import math
 import random
 from collections import Counter
 
 from ..core import labels
 from . import queue
 from .desk import Desk
+from .trust import interval
 
 NO_MARK, AGREED = "확인 표시 없음", "AI와 일치"
+HOW = {"모델과 AI 일치": AGREED, queue.RULE: "규칙으로 확정"}
 
 
 class Sample(Desk):
@@ -33,8 +34,9 @@ class Sample(Desk):
             d, items = labels.load_sheet(path.with_name("초벌.json")), {q["key"]: q for q in super(Sample, self).items(game) if q["field"] == "strip"}
             for key, v in d["pitches"].items():
                 q = items.get(key)
-                if q is None and "?" not in v.split() or q is not None and queue.settled(q)[1] == "모델과 AI 일치":
-                    q = queue.item(game, "투구", key, "strip", v if q is None else q["model"]) | {"game": game, "how": NO_MARK if q is None else AGREED}
+                value, who = queue.settled(q) if q else (v, None)
+                if q is None and "?" not in v.split() or who in HOW:
+                    q = queue.item(game, "투구", key, "strip", value) | {"game": game, "how": HOW.get(who, NO_MARK)}
                     if q["id"] not in have and q["model"]:
                         pool.append(q)
         more = min(max(0, size - len(self.rows)), len(pool))
@@ -61,15 +63,6 @@ class Sample(Desk):
         pass  # 결과는 화면을 닫은 뒤 한꺼번에 새로 쓴다
 
 
-def interval(bad, n):
-    """틀린 비율의 95% 범위(윌슨)"""
-    if not n:
-        return 0.0, 1.0
-    p, z = bad / n, 1.96
-    mid, half = p + z * z / (2 * n), z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
-    return max(0.0, (mid - half) / (1 + z * z / n)), min(1.0, (mid + half) / (1 + z * z / n))
-
-
 def differences(read, right):
     """[(읽은 기호, 맞는 기호)]. 없으면 '없음'. 뒤에 붙은 -는 주루다."""
     a, b, out = read.split(), right.split(), []
@@ -86,7 +79,7 @@ def report(rows):
     seen = [q for q in rows if q["human"] is not None]
     known = [q for q in seen if q["human"] != queue.UNKNOWN]
     out = [f"뽑은 칸 {len(rows)}개 가운데 {len(seen)}개 확인(사람도 못 읽음 {len(seen) - len(known)}개)"]
-    for name in (NO_MARK, AGREED):
+    for name in (NO_MARK, *HOW.values()):
         part = [q for q in known if q["how"] == name]
         if part:
             bad = sum(q["human"] != q["model"] for q in part)
