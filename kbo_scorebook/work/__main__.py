@@ -86,7 +86,6 @@ def main():
     ap.add_argument("--ai", help="claude, codex, gemini 또는 질문을 표준 입력으로 받는 명령. {image}는 그림 경로로 바뀐다")
     ap.add_argument("--agents", type=int, help="--ai로 동시에 부를 AI 수(기본: CPU 수의 3분의 1, 적어도 3). 많을수록 빠르고 사용 한도에 빨리 닿는다")
     ap.add_argument("--per-hour", type=int, help="AI를 한 시간에 이만큼만 부른다. 사진부터 모두 읽고, 사용 한도에 닿으면 쉬었다가 스스로 잇는다")
-    ap.add_argument("--cells", type=int, choices=[24, 40], default=24, help="그림 하나에 모을 투구 칸 수. 40이면 토큰이 3분의 1쯤 줄지만 확정되는 칸도 조금 준다")
     ap.add_argument("--read-first", action="store_true", help="사진만 읽고 AI에 물을 칸을 잘라 둔다. 나중에 --ai로 다시 돌린다")
     ap.add_argument("--ai-names", action="store_true", help="투수 이름 칸도 AI에 보낸다(기본은 보내지 않음)")
     ap.add_argument("--ask-only", action="store_true", help="그림과 질문만 만든다. 켜 둔 AI가 직접 답할 때")
@@ -117,8 +116,6 @@ def main():
     a.folder = [x for f in a.folder for x in (sorted(p for p in glob.glob(f) if Path(p).is_dir()) if "*" in f else [f])]  # 윈도우는 *를 풀어 주지 않는다
     if not a.folder:
         raise SystemExit("맞는 폴더가 없습니다")
-    if a.cells == 40:
-        ask.SIZE["투구"] = 40, 8, 360
     if len(a.folder) > 1:
         return several(ap, a, typed)
     a.folder = a.folder[0]

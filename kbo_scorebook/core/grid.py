@@ -35,18 +35,30 @@ def brightest(c):
 
 def paper(grey):
     """종이의 밝기: 0~255 정수 그림의 80% 지점. np.percentile(grey, 80)과 같은 값을 더 빨리 구한다."""
-    n = np.cumsum(np.bincount(grey.ravel(), minlength=256))
+    n = np.cumsum(cv2.calcHist([grey], [0], None, [256], [0, 256]).ravel().astype(np.int64))
     at = .8 * (grey.size - 1)
     a, b = np.searchsorted(n, [int(at), min(int(at) + 1, grey.size - 1)], side="right")
     return max(1.0, a + (b - a) * (at - int(at)))
 
 
 def median(stack):
-    """np.median(stack, axis=0)과 같은 값. 같은 자리의 값을 이어 놓고 정렬하면 몇 배 빠르다."""
+    """np.median(stack, axis=0)과 같은 값. 같은 자리의 값을 이어 놓고 캐시에 들어갈 만큼씩 정렬하면 몇 배 빠르다."""
     a = np.stack(stack)
-    n = len(a)
-    flat = np.sort(np.ascontiguousarray(a.reshape(n, -1).T), axis=1)
-    return ((flat[:, (n - 1) // 2] + flat[:, n // 2]) / a.dtype.type(2)).reshape(a.shape[1:])
+    n, flat, part = len(a), a.reshape(len(a), -1), 4096
+    out = np.empty(flat.shape[1], a.dtype)
+    for i in range(0, len(out), part):
+        b = flat[:, i:i + part].T.copy()
+        b.sort(axis=1)
+        out[i:i + part] = (b[:, (n - 1) // 2] + b[:, n // 2]) / a.dtype.type(2)
+    return out.reshape(a.shape[1:])
+
+
+def pieces(mask):
+    """이어진 조각들: (수, 번호 그림, 위치와 크기). 번호를 16비트로 적으면 큰 사진에서 두 배 넘게 빠르다."""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(mask, None, None, None, 8, cv2.CV_16U)
+    if n >= 60000:  # 16비트에 다 담기지 않는다
+        n, lab, st, _ = cv2.connectedComponentsWithStats(mask)
+    return n, lab, st
 
 
 def _binary(gray):
@@ -116,7 +128,7 @@ def load(path, turn=False):
 
 def _slopes(mask, vertical, min_len):
     """긴 선마다 (위치, 기울기). 세로선이면 dx/dy, 가로선이면 dy/dx."""
-    n, lab, st, _ = cv2.connectedComponentsWithStats(mask)
+    n, lab, st = pieces(mask)
     out = []
     for i in range(1, n):
         x, y, w, h = st[i][:4]
@@ -181,9 +193,9 @@ def line_positions(gray):
     horz = cv2.morphologyEx(bw, cv2.MORPH_OPEN,
                             cv2.getStructuringElement(cv2.MORPH_RECT, (w // 25, 1)))
     gap = max(3, w // 700)
-    n, _, st, _ = cv2.connectedComponentsWithStats(vert)
+    n, _, st = pieces(vert)
     xs = [int(st[i][0] + st[i][2] // 2) for i in range(1, n) if st[i][3] >= 0.30 * h]
-    n, _, st, _ = cv2.connectedComponentsWithStats(horz)
+    n, _, st = pieces(horz)
     ys = [int(st[i][1] + st[i][3] // 2) for i in range(1, n) if st[i][2] >= 0.40 * w]
     return _cluster(xs, gap), _cluster(ys, gap)
 

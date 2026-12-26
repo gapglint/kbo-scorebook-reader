@@ -27,7 +27,7 @@ from . import crops, queue
 CLI = {"claude": "claude -p --input-format stream-json --output-format stream-json --verbose --tools= --strict-mcp-config --disable-slash-commands --setting-sources user"
                  " --system-prompt '그림 속 야구 기록 기호를 읽어 지시한 형식으로만 답한다.'", "codex": "codex exec -i {image} --skip-git-repo-check -s read-only -", "gemini": "gemini"}
 OLD = {"claude": "claude -p --allowedTools Read"}  # 위의 선택 항목을 모르는 예전 판
-SIZE = {"투구": (24, 6, 360), "타석": (16, 4, 340), "기록표": (40, 5, 270)}  # 한 장의 칸 수, 한 줄의 칸 수, 칸의 높이
+SIZE = {"투구": (40, 8, 280), "타석": (16, 4, 340), "기록표": (40, 5, 270)}  # 한 장의 칸 수, 한 줄의 칸 수, 칸의 높이
 
 HEAD = """KBO 방식 손글씨 야구 기록지에서 잘라낸 칸들을 읽는다. 칸마다 왼쪽 위에 #번호가 있다. 흐린 부분은 이웃 칸이니 읽지 않는다.
 보이는 대로 읽고, 확실하지 않으면 추측하지 말고 ?로 답한다. 그림은 한 번만 본다. 확대하거나 다른 파일을 열지 않는다.

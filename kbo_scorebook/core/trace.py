@@ -36,7 +36,7 @@ def ink_masks(grid):
 
 
 def _candidates(xs):
-    """후보 직선과 양옆 평행선이 지나는 픽셀. 모양 (직선 수, 3, 점 수)."""
+    """후보 직선과 양옆 평행선이 지나는 픽셀의 번호. 모양 (직선 수, 3, 점 수)."""
     t = np.linspace(0.12, 0.88, 60)  # 양 끝은 다른 선과 만나므로 뺀다
     xx, yy = [], []
     for ax in xs:
@@ -46,7 +46,8 @@ def _candidates(xs):
                     nx, ny = np.array([by - ay, ax - bx]) / np.hypot(bx - ax, by - ay) * 0.08
                     xx.append([ax + d * nx + (bx - ax) * t for d in (0, -1, 1)])
                     yy.append([ay + d * ny + (by - ay) * t for d in (0, -1, 1)])
-    return tuple(np.clip((np.array(v) * SIZE).astype(int), 0, SIZE - 1) for v in (yy, xx))
+    yy, xx = (np.clip((np.array(v) * SIZE).astype(int), 0, SIZE - 1) for v in (yy, xx))
+    return yy * SIZE + xx
 
 
 _SECOND = _candidates(np.linspace(0.88, 1.02, 7))
@@ -59,8 +60,8 @@ def line_scores(mask):
     점수 = 선이 이어진 정도 - 양옆에 있는 잉크. 장타면 그 칸에 다른 글씨가 없어 선만 남는다.
     한자나 괄호가 빽빽해도 이어진 것처럼 보이므로 양옆을 함께 봐야 한다."""
     out = []
-    for yy, xx in (_SECOND, _THIRD):
-        cover = mask[yy, xx].mean(axis=2)
+    for at in (_SECOND, _THIRD):
+        cover = np.count_nonzero(mask.take(at), axis=2) / at.shape[2]
         out.append(float((cover[:, 0] - cover[:, 1:].mean(axis=1)).max()))
     return tuple(out)
 
