@@ -6,7 +6,7 @@
 import cv2
 import numpy as np
 
-from .grid import brightest, paper
+from .grid import brightest, median, paper
 
 SIZE = 128
 MARGIN = 0.05  # 글씨가 칸 밖으로 조금 나가는 것을 담는다
@@ -29,7 +29,7 @@ def _raw(grid, col, row):
 def cell_inputs(grid):
     """{(열, 행): 입력}. 열·행은 0부터."""
     raw = {(c, r): _raw(grid, c, r) for c in range(len(grid.cols)) for r in range(len(grid.rows))}
-    form = np.median(np.stack([v for v, _ in raw.values()]), axis=0).astype(np.float32)
+    form = median([v for v, _ in raw.values()]).astype(np.float32)
     form = cv2.erode(form, np.ones((7, 7), np.uint8))
     out = {}
     for k, (value, red) in raw.items():

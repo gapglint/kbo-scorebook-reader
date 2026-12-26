@@ -41,6 +41,14 @@ def paper(grey):
     return max(1.0, a + (b - a) * (at - int(at)))
 
 
+def median(stack):
+    """np.median(stack, axis=0)과 같은 값. 같은 자리의 값을 이어 놓고 정렬하면 몇 배 빠르다."""
+    a = np.stack(stack)
+    n = len(a)
+    flat = np.sort(np.ascontiguousarray(a.reshape(n, -1).T), axis=1)
+    return ((flat[:, (n - 1) // 2] + flat[:, n // 2]) / a.dtype.type(2)).reshape(a.shape[1:])
+
+
 def _binary(gray):
     return cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C,
                                  cv2.THRESH_BINARY_INV, 31, 15)

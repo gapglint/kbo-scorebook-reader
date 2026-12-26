@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 import onnxruntime
 
+from ..core.grid import median
 from . import text
 
 FOLDER = Path(__file__).parents[1] / "models" / "hangul"
@@ -22,7 +23,7 @@ def cells(image, col, rows):
         c = image[ys][:, xs].max(axis=2).astype(np.float32)  # 빨간 글씨는 옅어진다
         c = cv2.resize(c, None, fx=K, fy=K, interpolation=cv2.INTER_CUBIC)
         out.append(c / max(1.0, np.percentile(c, 80)))
-    form = cv2.erode(np.median(np.stack(out), axis=0).astype(np.float32), np.ones((2 * K + 1, 2 * K + 1), np.uint8))
+    form = cv2.erode(median(out).astype(np.float32), np.ones((2 * K + 1, 2 * K + 1), np.uint8))
     return [_own(np.clip((form - c - .08) / .35, 0, 1), m * K, h * K) for c in out]
 
 

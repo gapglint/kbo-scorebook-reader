@@ -7,7 +7,7 @@
 import cv2
 import numpy as np
 
-from .grid import brightest, paper
+from .grid import brightest, median, paper
 
 SIZE = 200
 LINE, NO_LINE = 0.8, 0.65  # 이상이면 선 있음, 미만이면 없음, 사이는 사람이 확인
@@ -29,7 +29,7 @@ def _cell(grid, col, row):
 def ink_masks(grid):
     """{(열, 행): 손글씨 마스크}. 열·행은 0부터."""
     cells = {(c, r): _cell(grid, c, r) for c in range(len(grid.cols)) for r in range(len(grid.rows))}
-    form = np.median(np.stack(list(cells.values())), axis=0).astype(np.float32)
+    form = median(list(cells.values())).astype(np.float32)
     form = cv2.erode(form, np.ones((7, 7), np.uint8))  # 칸마다 몇 픽셀씩 어긋나는 인쇄선까지 덮는다
     return {k: cv2.dilate(((form - v) > 0.2).astype(np.uint8), np.ones((4, 4), np.uint8)) > 0
             for k, v in cells.items()}

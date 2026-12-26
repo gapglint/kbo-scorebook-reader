@@ -2,6 +2,8 @@
 import cv2
 import numpy as np
 
+from .grid import median
+
 HEIGHT, WIDTH = 48, 192
 MARGIN = .18  # 글씨가 칸 위아래로 넘친다
 
@@ -46,7 +48,7 @@ def column_inputs(image, col, rows):
         c = cv2.resize(c, (w * 2, HEIGHT * 2), interpolation=cv2.INTER_AREA if scale < .5 else cv2.INTER_CUBIC)
         grey = c.astype(np.float32).max(axis=2)  # 빨간 글씨는 옅어지고 검은 글씨만 남는다
         cells.append(grey / max(1.0, np.percentile(grey, 80)))
-    form = cv2.erode(np.median(np.stack(cells), axis=0).astype(np.float32), np.ones((5, 5), np.uint8))
+    form = cv2.erode(median(cells).astype(np.float32), np.ones((5, 5), np.uint8))
     out = np.zeros((len(rows), HEIGHT, WIDTH), np.uint8)
     for i, c in enumerate(cells):
         ink = np.clip((form - c - .08) / .35, 0, 1)

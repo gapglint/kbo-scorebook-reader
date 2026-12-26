@@ -6,7 +6,7 @@
 import cv2
 import numpy as np
 
-from .grid import brightest, paper
+from .grid import brightest, median, paper
 
 HEIGHT, WIDTH = 192, 160
 STRIDE = 4      # 출력 지도 한 칸이 입력 몇 픽셀인지
@@ -53,7 +53,7 @@ def strip_mask(half):
 def strip_inputs(grid):
     """{(열, 행): 입력}. 열·행은 0부터."""
     raw = {(c, r): _raw(grid, c, r) for c in range(len(grid.cols)) for r in range(len(grid.rows))}
-    form = np.median(np.stack([v[0] for v in raw.values()]), axis=0).astype(np.float32)
+    form = median([v[0] for v in raw.values()]).astype(np.float32)
     form = cv2.erode(form, np.ones((7, 7), np.uint8))
     out = {}
     for k, (value, red, half) in raw.items():

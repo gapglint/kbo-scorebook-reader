@@ -3,6 +3,7 @@
   python -m kbo_scorebook.work                           처음 한 번 돌리면 폴더가 생긴다. 작업/넣기 에 사진을 넣고 다시 돌린다
   python -m kbo_scorebook.work --ask-only           애매한 칸을 모은 그림을 만들고 질문을 화면에 적는다. 켜 둔 AI가 보고 답.txt를 쓴다
   python -m kbo_scorebook.work --ai claude          켜 둔 AI 없이 로그인된 CLI를 부른다(claude, codex, gemini 또는 직접 쓴 명령)
+  python -m kbo_scorebook.work --ai claude --agents 8   많이 읽을 때. 읽는 동안 AI 8개가 바로 뒤따라 확인한다
   python -m kbo_scorebook.work --review             남은 칸을 사람이 화면에서 고른다
   python -m kbo_scorebook.work --left               검수할 것이 얼마나 쌓였는지 본다. 검수 화면을 켜지 않아도 쌓인다
   python -m kbo_scorebook.work --learn              고친 기록지로 추가 학습하고 나아졌으면 새 모델로 바꾼다
@@ -17,11 +18,14 @@ from ..train.label import IMAGES
 from . import ask, compare, learn, queue, read, result, review, tidy
 from .desk import Desk
 
+TOGETHER = 20  # 사진을 이만큼 읽을 때마다 AI에 맡긴다. 너무 적으면 그림에 빈자리가 많아 토큰이 더 든다
+
 
 def main():
     ap = argparse.ArgumentParser(prog="kbo_scorebook.work", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", nargs="?", default="작업")
     ap.add_argument("--ai", help="claude, codex, gemini 또는 질문을 표준 입력으로 받는 명령. {image}는 그림 경로로 바뀐다")
+    ap.add_argument("--agents", type=int, default=3, help="--ai로 동시에 부를 AI 수(기본 3). 많을수록 빠르고 사용 한도에 빨리 닿는다")
     ap.add_argument("--ai-names", action="store_true", help="투수 이름 칸도 AI에 보낸다(기본은 보내지 않음)")
     ap.add_argument("--ask-only", action="store_true", help="그림과 질문만 만든다. 켜 둔 AI가 직접 답할 때")
     ap.add_argument("--only", choices=list(ask.ASK), nargs="+", default=list(ask.ASK), help="AI에 물을 종류(기본: 모두). 나머지는 사람이 본다")
@@ -34,7 +38,7 @@ def main():
     ap.add_argument("--quick", action="store_true", help="--learn이 끝까지 도는지만 본다")
     ap.add_argument("--roster", help="선수 명단(기본: 작업폴더/명단.txt)")
     ap.add_argument("--models", help="추가 학습한 모델 폴더(기본: 작업폴더/모델)")
-    ap.add_argument("--jobs", type=int, help="동시에 읽을 사진 수(기본: CPU 수). 메모리가 모자라면 줄인다")
+    ap.add_argument("--jobs", type=int, help="동시에 읽을 사진 수(기본: CPU 수, 메모리가 적으면 그보다 적게)")
     ap.add_argument("--port", type=int, default=8765, help="검수 화면 주소의 번호")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args()
@@ -71,15 +75,26 @@ def main():
         return
     if len({p.stem for p in photos}) < len(photos):
         raise SystemExit("확장자만 다른 같은 이름의 사진이 있습니다. 이름을 바꿔 주세요")
-    failed = []
+    asks = check / "AI"
+    asks.mkdir(parents=True, exist_ok=True)
+    crew = ask.Crew(a.ai, a.agents) if a.ai else None
+
+    def send(games):
+        """읽기가 끝나기를 기다리지 않고 AI에 맡긴다."""
+        crew.send(ask.build(asks, games, a.ai_names, a.only))
+
+    failed, fresh = [], {}
     for p, e in read.read_all([p for p in photos if not (check / p.stem / "항목.json").exists()], check, names, models, a.jobs,
                               (a.ai_names, tuple(a.only)) if a.ai or a.ask_only else None, desk.refs, a.pitches):
         if e:
             failed.append([p.stem, "읽지 못함", "", "", "", "", "", "", e])
             print(f"읽지 못함: {p.name}: {e}")
+        elif crew:
+            fresh[p.stem] = p, desk.items(p.stem)
+            if len(fresh) >= TOGETHER:
+                send(fresh)
+                fresh = {}
     games = desk.games()
-    asks = check / "AI"
-    asks.mkdir(exist_ok=True)
 
     def collect():
         ask.collect(asks, games)
@@ -88,19 +103,21 @@ def main():
             queue.save(check / g / "항목.json", items)
 
     collect()
-    if a.ai or a.ask_only:
+    if crew:
+        send(games)
+        if crew.work:
+            print(f"AI에 묻는 중: 모두 {len(crew.work)}묶음, {a.agents}개씩 동시에", flush=True)
+        for e in crew.finish():
+            print(" 실패", e)
+        collect()
+    elif a.ask_only:
         waiting = ask.build(asks, games, a.ai_names, a.only)
-        if a.ai and waiting:
-            print(f"AI에 묻는 중: {len(waiting)}묶음", flush=True)
-            for e in ask.run(waiting, a.ai):
-                print(" 실패", e)
-        elif waiting:
+        if waiting:
             print(ask.question({k for _, k, _ in waiting}))
             for image, kind, n in waiting:
                 print(f"{image}  [{kind}] #{n[0]}~#{n[-1]}")
             print(f"\n위 그림을 모두 본 뒤 답을 {asks / '답.txt'} 하나에 쓰고(있으면 이어 쓴다) 다시 돌리세요")
             return
-        collect()
 
     def wrap():
         """모든 경기의 결과를 새로 쓰고 요약한다."""

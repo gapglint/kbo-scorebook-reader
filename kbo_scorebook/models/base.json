@@ -1,31 +1,11 @@
 {
- "base": null,
- "synthetic": 60000,
- "epochs": 5,
- "seed": 1,
- "real_sheets": 0,
- "real_cells": 0,
- "synthetic_accuracy": {
-  "center": 0.998,
-  "result": 0.9978,
-  "second": 0.998,
-  "third": 0.9992,
-  "home": 0.9992,
-  "second_by": 0.9849,
-  "third_by": 0.9878,
-  "home_by": 0.9845
- },
+ "base": "base",
+ "real_cells": 153673,
+ "order_cells": 34702,
  "real_test": {
-  "note": "학습에 쓰지 않은 실제 기록지. 단, 생성기를 이 기록지를 보며 고쳤다. base와 base2를 함께 쓴 결과",
-  "2023년 2장(75칸)": {
-   "result": 75,
-   "center": 74,
-   "rbi": 71,
-   "all": 70
-  },
-  "2007년 1장(32칸)": {
-   "result": 32,
-   "center": 32
-  }
+  "note": "실제 기록지로 추가 학습. 아래 성적은 학습에 넣지 않은 174경기 324면에서 규칙과 확인 표시까지 거친 값",
+  "타석 결과": "12475/12499",
+  "가운데 표시": "12580/12597",
+  "표시 없이 틀린 타석": 27
  }
 }

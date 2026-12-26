@@ -67,6 +67,16 @@ class WorkTest(unittest.TestCase):
                              {"가|투구|3-2|strip": "B S", "가|타석|3-2|center": "earned", "가|타석|3-2|second": "steal 4", "가|기록표|0|pitches": "?"})
             self.assertEqual(ask.build(d, {"가": (None, items)}, kinds=()), [])
 
+    def test_crew_gives_up_after_repeated_failures(self):
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / "실패.py"
+            fake.write_text("import sys\nsys.stdin.buffer.read()\nsys.exit(1)\n", encoding="utf-8")
+            waiting = [(Path(d) / f"묶음{n:03d}.png", "투구", [n]) for n in range(1, 9)]
+            errors = ask.run(waiting + waiting, f'"{Path(sys.executable).as_posix()}" "{fake.as_posix()}"', at_once=1)
+            self.assertEqual(len(errors), ask.Crew.GIVE_UP + 1)
+            self.assertIn("3묶음은 묻지 않았습니다", errors[-1])
+            self.assertEqual(ask.answers(d), {})
+
     def test_choices_survive_a_reading_run(self):
         with tempfile.TemporaryDirectory() as d:
             desk = Desk(d)

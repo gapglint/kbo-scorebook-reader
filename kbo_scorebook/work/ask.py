@@ -56,11 +56,13 @@ def answers(folder):
     """{번호: 답}. 답 파일은 '답'으로 시작하는 txt면 몇 개든 된다."""
     out = {}
     for p in sorted(Path(folder).glob("답*.txt")):
-        for line in p.read_text(encoding="utf-8-sig").splitlines():
-            m = re.match(r"\s*#?(\d+)(?:\s*[:.)]\s*|\s+|$)(.*)", line)
-            if m:
-                out[int(m[1])] = m[2].strip()
+        out.update(_read(p))
     return out
+
+
+def _read(path):
+    found = (re.match(r"\s*#?(\d+)(?:\s*[:.)]\s*|\s+|$)(.*)", line) for line in path.read_text(encoding="utf-8-sig").splitlines())
+    return {int(m[1]): m[2].strip() for m in found if m}
 
 
 def _key(q):
@@ -70,7 +72,7 @@ def _key(q):
 
 def cut(folder, g, items, names=False, kinds=tuple(ASK)):
     """물어볼 칸을 미리 잘라 둔다. 사진을 읽을 때 하면 격자를 다시 찾지 않아도 된다."""
-    table = pitcher_table.find(g)
+    table = pitcher_table.find(g) if any(q["kind"] == "기록표" for q in items) else None
     for k in {_key(q) for q in items if q["kind"] in kinds and not q.get("ref") and (names or q["field"] != "name")}:
         crops.write(crops.tile(folder, *k), crops.crop(g, *k, table, SIZE[k[0]][2]))
 
@@ -118,31 +120,61 @@ def build(folder, games, names=False, kinds=tuple(ASK)):
     return [(p, b["kind"], [int(n) for n in b["asked"]]) for p, b in left]
 
 
-def run(batches, cli, at_once=3, timeout=600):
-    """묶음마다 CLI를 한 번씩 부른다. 실패한 묶음은 답이 없는 채로 남아 다음에 다시 묻는다."""
-    parts = shlex.split(CLI.get(cli, cli))
-    program = shutil.which(parts[0])
-    if program is None:
-        raise SystemExit(f"AI CLI를 찾을 수 없습니다: {parts[0]}. 설치하고 로그인했는지 확인하세요")
+class Crew:
+    """AI CLI 여럿을 동시에 부른다. 사진을 읽는 동안에도 묶음을 맡길 수 있다. 실패한 묶음은 답이 없는 채로 남아 다음에 다시 묻는다."""
+    GIVE_UP = 5  # 이만큼 잇달아 실패하면 그만 부른다. 대개 사용 한도나 로그인 문제다
 
-    def one(batch):
-        image, kind, numbers = batch
-        args = [program, *(x.replace("{image}", str(image.resolve())) for x in parts[1:])]
+    def __init__(self, cli, at_once=3, timeout=600):
+        self.parts, self.timeout = shlex.split(CLI.get(cli, cli)), timeout
+        self.program = shutil.which(self.parts[0])
+        if self.program is None:
+            raise SystemExit(f"AI CLI를 찾을 수 없습니다: {self.parts[0]}. 설치하고 로그인했는지 확인하세요")
+        self.pool, self.work, self.failed = ThreadPoolExecutor(at_once), {}, 0
+
+    def send(self, batches):
+        """아직 맡기지 않은 묶음만 맡긴다."""
+        for b in batches:
+            if b[0] not in self.work:
+                self.work[b[0]] = self.pool.submit(self._try, b)
+
+    def finish(self):
+        """모두 끝나기를 기다린다. [오류]"""
+        errors = [f.result() for f in self.work.values()]
+        self.pool.shutdown()
+        skipped = errors.count("")
+        if skipped:
+            errors.append(f"잇달아 {self.GIVE_UP}번 실패해 {skipped}묶음은 묻지 않았습니다. 사용 한도에 닿았거나 로그인이 풀렸을 수 있습니다. 나중에 같은 명령을 다시 돌리면 남은 것만 묻습니다")
+        return [e for e in errors if e]
+
+    def _try(self, batch):
+        if self.failed >= self.GIVE_UP:
+            return ""
+        error = self._ask(*batch)
+        self.failed = self.failed + 1 if error else 0
+        return error
+
+    def _ask(self, image, kind, numbers):
+        args = [self.program, *(x.replace("{image}", str(image.resolve())) for x in self.parts[1:])]
         ask = f"그림: {image.resolve()}\n" + question([kind])
         try:
-            r = subprocess.run(args, input=ask, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=image.parent)
+            r = subprocess.run(args, input=ask, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=self.timeout, cwd=image.parent)
         except subprocess.TimeoutExpired:
-            return f"{image.stem}: {timeout}초 안에 답이 없습니다"
-        path = image.with_name(f"답{image.stem[2:]}.txt")
-        path.write_text(r.stdout, encoding="utf-8")
-        got = len(set(numbers) & set(answers(image.parent)))
+            return f"{image.stem}: {self.timeout}초 안에 답이 없습니다"
+        part = image.with_name(f"받는중{image.stem[2:]}.txt")  # 다른 묶음이 쓰다 만 답을 읽지 않게 다 쓴 뒤에 이름을 바꾼다
+        part.write_text(r.stdout, encoding="utf-8")
+        got = len(set(numbers) & set(_read(part)))
         if r.returncode or not got:
-            path.unlink()
+            part.unlink()
             return f"{image.stem}: 답을 받지 못했습니다. {(r.stderr or r.stdout).strip()[-200:]}"
+        part.replace(image.with_name(f"답{image.stem[2:]}.txt"))
         print(f" {image.stem} 답 {got}/{len(numbers)}칸", flush=True)
         return None
-    with ThreadPoolExecutor(at_once) as ex:
-        return [e for e in ex.map(one, batches) if e]
+
+
+def run(batches, cli, at_once=3, timeout=600):
+    crew = Crew(cli, at_once, timeout)
+    crew.send(batches)
+    return crew.finish()
 
 
 def collect(folder, games):

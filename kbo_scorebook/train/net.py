@@ -1,4 +1,5 @@
 """칸 하나를 읽는 작은 CNN. 공통 특징을 뽑고 사분면별로 나눠 읽는다."""
+import copy
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 
@@ -17,6 +18,7 @@ def _block(a, b):
 
 
 class CellNet(nn.Module):
+    """order: 아웃 순번(I·II·III)만 다시 가리는 가지. 가중치 파일에 있을 때만 붙는다. 아웃인지 아닌지는 center가 정한다."""
     def __init__(self, width=16):
         super().__init__()
         w = width
@@ -27,17 +29,25 @@ class CellNet(nn.Module):
                                   *(nn.Linear(96, n) for n in outs)])
         self.center, self.result = head(6, len(CENTER)), head(5, len(RESULT))
         self.moves = nn.ModuleList(head(5, len(HOW), len(BY)) for _ in BASES)
+        self.order = None
+
+    def add_order(self):
+        self.order = nn.ModuleList([nn.Sequential(*(copy.deepcopy(m) for m in self.center[0])), nn.Linear(96, 3)])
 
     def forward(self, x):
         f = self.body(x)
         parts = {"second": f[:, :, :5, 3:], "third": f[:, :, :5, :5], "home": f[:, :, 3:, :5]}
         c, r = self.center[0](f[:, :, 1:7, 1:7]), self.result[0](f[:, :, 3:, 3:])
+        center = self.center[1](c)
+        if self.order is not None:
+            o = self.order[1](self.order[0](f[:, :, 1:7, 1:7]))
+            center = torch.cat([center[:, :1], torch.logsumexp(center[:, 1:4], 1, keepdim=True) + torch.log_softmax(o, 1), center[:, 4:]], 1)
         how, by = [], []
         for b, m in zip(BASES, self.moves):
             z = m[0](parts[b])
             how.append(m[1](z))
             by.append(m[2](z))
-        return (self.center[1](c), self.result[1](r), *how, *by)
+        return (center, self.result[1](r), *how, *by)
 
 
 def workers(n, **more):
@@ -61,6 +71,8 @@ def save_weights(net, path):
 
 def load_weights(net, path):
     with np.load(path, allow_pickle=False) as z:  # 파일을 여는 것만으로 코드가 실행되지 않는다
+        if any(k.startswith("order.") for k in z.files) and net.order is None:
+            net.add_order()
         net.load_state_dict({k: torch.from_numpy(z[k]) for k in z.files})
     return net
 

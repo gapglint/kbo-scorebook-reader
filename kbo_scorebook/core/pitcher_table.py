@@ -84,7 +84,13 @@ def _columns(xs):
 
 
 def find(grid):
-    """Table 또는 None"""
+    """Table 또는 None. 판독할 때와 물어볼 칸을 자를 때 두 번 쓰므로 찾은 것을 기억해 둔다."""
+    if not hasattr(grid, "_table"):
+        grid._table = _find(grid)
+    return grid._table
+
+
+def _find(grid):
     bw, top, boxes = _boxes(grid)
     for x0, y0, x1, y1 in boxes:
         part = bw[y0 - top:y1 - top, x0:x1]

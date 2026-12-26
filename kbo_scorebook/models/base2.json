@@ -1,18 +1,11 @@
 {
- "base": null,
- "synthetic": 360000,
- "epochs": 12,
- "seed": 3,
- "real_sheets": 0,
- "real_cells": 0,
- "synthetic_accuracy": {
-  "center": 0.9955,
-  "result": 0.995,
-  "second": 0.9972,
-  "third": 0.998,
-  "home": 0.9995,
-  "second_by": 0.9666,
-  "third_by": 0.9851,
-  "home_by": 0.9811
+ "base": "base2",
+ "real_cells": 153673,
+ "order_cells": 34702,
+ "real_test": {
+  "note": "실제 기록지로 추가 학습. 아래 성적은 학습에 넣지 않은 174경기 324면에서 규칙과 확인 표시까지 거친 값",
+  "타석 결과": "12475/12499",
+  "가운데 표시": "12580/12597",
+  "표시 없이 틀린 타석": 27
  }
 }

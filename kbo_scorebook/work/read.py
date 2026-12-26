@@ -45,9 +45,27 @@ def _try(*job):
         return str(e)
 
 
+def _memory():
+    """이 컴퓨터의 메모리(GB). 모르면 None"""
+    try:
+        if os.name == "nt":
+            import ctypes
+            kb = ctypes.c_ulonglong()
+            return kb.value / 2 ** 20 if ctypes.windll.kernel32.GetPhysicallyInstalledSystemMemory(ctypes.byref(kb)) else None
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2 ** 30
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def at_once():
+    """동시에 읽을 사진 수: CPU 수만큼. 하나에 1GB쯤 쓰므로 메모리가 적으면 줄인다. 윈도우는 61개를 넘기지 못한다."""
+    memory = _memory()
+    return max(1, min(os.cpu_count() or 1, 61, *([int(memory - 1)] if memory else [])))
+
+
 def read_all(photos, check, names, models, jobs, asks=None, refs=None, only=False):
     """새 사진을 모두 읽는다. 읽은 것은 바로 저장하므로 멈췄다 다시 돌려도 이어서 한다. [(사진, 오류)]"""
-    jobs = min(jobs or os.cpu_count() or 1, len(photos))
+    jobs = min(jobs or at_once(), 61, len(photos))
     if jobs <= 1:
         for p in photos:
             print(f"읽는 중: {p.name}", flush=True)
