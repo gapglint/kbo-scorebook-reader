@@ -123,7 +123,7 @@ def main():
     for p in sorted(Path(a.labels).glob("*.json")):
         d = labels.load_sheet(p)
         if d["reviewed"]:
-            sheets.append((p.stem, d, grid.detect(Path(a.images) / d["image"])))
+            sheets.append((p.stem, d, grid.detect(Path(a.images) / d["image"], d.get("turned", False))))
         else:
             print(f"건너뜀(검수 전): {p.name}")
     if not sheets:

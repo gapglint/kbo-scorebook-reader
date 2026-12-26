@@ -3,6 +3,7 @@
 토큰을 아끼려고 그림 한 장에 칸을 많이 담고, 번호는 그림이 바뀌어도 이어지며, 답은 한 줄에 하나씩 짧게 받는다.
 모델이 읽은 값은 알려 주지 않는다. 알려 주면 따라 읽어서 두 판독을 견주는 뜻이 없어진다.
 """
+import os
 import re
 import shlex
 import shutil
@@ -13,7 +14,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from ..core import grid, pitcher_table
+from ..core import grid, labels, pitcher_table
 from . import crops, queue
 
 # 질문은 표준 입력으로 넘긴다. {image}는 그림 경로로 바뀐다
@@ -100,7 +101,7 @@ def build(folder, games, names=False, kinds=tuple(ASK)):
                     used.append(path)
                 else:
                     if last[0] != game:
-                        g = grid.detect(games[game][0])
+                        g = grid.detect(games[game][0], labels.load_sheet(folder.parent / game / "초벌.json").get("turned", False))
                         last = game, g, pitcher_table.find(g)
                     tile = crops.crop(last[1], kind, key, field, last[2], height)
                 number += 1
@@ -116,7 +117,9 @@ def build(folder, games, names=False, kinds=tuple(ASK)):
         if not any(box.iterdir()):
             box.rmdir()
     done = answers(folder)
-    left = [(p.with_name(p.name.replace(".목록.json", ".png")), b) for p, b in _batches(folder) if any(int(n) not in done for n in b["asked"])]
+    need = {q["id"] for _, items in games.values() for q in items if q["human"] is None and q["ai"] is None}  # 그사이 사람이 정한 것은 묻지 않는다
+    left = [(p.with_name(p.name.replace(".목록.json", ".png")), b) for p, b in _batches(folder)
+            if any(int(n) not in done and not need.isdisjoint(ids) for n, ids in b["asked"].items())]
     return [(p, b["kind"], [int(n) for n in b["asked"]]) for p, b in left]
 
 
@@ -125,7 +128,7 @@ class Crew:
     GIVE_UP = 5  # 이만큼 잇달아 실패하면 그만 부른다. 대개 사용 한도나 로그인 문제다
 
     def __init__(self, cli, at_once=3, timeout=600):
-        self.parts, self.timeout = shlex.split(CLI.get(cli, cli)), timeout
+        self.parts, self.timeout = shlex.split(CLI.get(cli, cli).replace("\\", "\\\\") if os.name == "nt" else CLI.get(cli, cli)), timeout
         self.program = shutil.which(self.parts[0])
         if self.program is None:
             raise SystemExit(f"AI CLI를 찾을 수 없습니다: {self.parts[0]}. 설치하고 로그인했는지 확인하세요")

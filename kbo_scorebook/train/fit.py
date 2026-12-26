@@ -53,7 +53,7 @@ def labelled(label_dir, image_dir, reviewed_only=True):
         if reviewed_only and not d["reviewed"]:
             print(f"건너뜀(검수 전): {path.name}")
             continue
-        g = grid.detect(Path(image_dir) / d["image"])
+        g = grid.detect(Path(image_dir) / d["image"], d.get("turned", False))
         inputs, xs, ys = cells.cell_inputs(g), [], []
         for col, reading in d["columns"].items():
             for row in range(len(g.rows)):

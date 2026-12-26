@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 
 from ..core import cells, trace
+from ..core.grid import GridError, detect
 from ..core.labels import BASES, CENTER, HOW, NOT_PA, RESULT
 from . import rules
 from .text import session
@@ -12,6 +13,7 @@ MODELS = Path(__file__).parents[1] / "models"
 BASE_MODEL = f"{MODELS / 'base.onnx'},{MODELS / 'base2.onnx'}"  # 따로 학습한 두 모델의 확률을 평균 낸다
 SURE = 0.55  # 확률이 이보다 낮은 항목은 사람이 확인하도록 표시한다
 
+DOUBTFUL = .93  # 사진 전체의 확신이 이보다 낮으면 거꾸로인지 의심한다
 SHIFTS = ((0, 0), (0, -4), (0, 4), (-4, 0), (4, 0))
 
 
@@ -61,12 +63,38 @@ def cell_label(p, i, center=None, after=()):
     return cell
 
 
-def read_sheet(grid, model=None):
-    """[(열 번호(0부터), 판독 결과)]. 필기가 없는 열은 뺀다."""
-    model = model or Model()
-    inputs = cells.cell_inputs(grid)
-    keys = list(inputs)
-    p = model.probs(np.stack([inputs[k] for k in keys]))
+def look(grid, model=None):
+    """모든 칸의 확률"""
+    return (model or Model()).probs(np.stack(list(cells.cell_inputs(grid).values())))
+
+
+def confidence(p):
+    """가운데 표시에 얼마나 확신하는지의 평균. 바로 놓인 기록지는 .94가 넘고, 거꾸로 되거나 많이 흐리면 .9 아래다."""
+    return float(p["center"].max(axis=1).mean())
+
+
+def read_photo(path, model=None):
+    """(격자, 판독 결과, 거꾸로였는지, 확신). 확신이 낮거나 격자를 못 찾으면 거꾸로도 읽어 보고 나은 쪽을 쓴다."""
+    model, tried, error = model or Model(), [], None
+    for turn in (False, True):
+        try:
+            g = detect(path, turn)
+        except GridError as e:
+            error = error or e
+            continue
+        p = look(g, model)
+        tried.append((confidence(p), g, p, turn))
+        if tried[-1][0] >= DOUBTFUL:
+            break
+    if not tried:
+        raise error
+    sure, g, p, turn = max(tried, key=lambda t: t[0])
+    return g, read_sheet(g, p=p), turn, sure
+
+
+def read_sheet(grid, model=None, p=None):
+    """[(열 번호(0부터), 판독 결과)]. 필기가 없는 열은 뺀다. p: 이미 구한 확률"""
+    p = look(grid, model) if p is None else p
     n, out = len(grid.rows), {}
     chosen = rules.batting_order(p, (len(grid.cols), n))
     for col, pick in enumerate(chosen):

@@ -14,6 +14,7 @@
 import argparse
 import subprocess
 import sys
+from pathlib import Path
 
 from .. import predict
 from ..__main__ import roster
@@ -21,6 +22,7 @@ from ..train.label import IMAGES
 from . import ask, compare, learn, queue, read, result, review, sample, tidy
 from .desk import Desk
 
+MANY = 30
 TOGETHER = 20  # 사진을 이만큼 읽을 때마다 AI에 맡긴다. 너무 적으면 그림에 빈자리가 많아 토큰이 더 든다
 
 
@@ -33,6 +35,9 @@ def several(ap, a):
         print(f"\n=== {n}/{len(a.folder)} {folder}", flush=True)
         if subprocess.run([sys.executable, "-m", "kbo_scorebook.work", *rest, folder]).returncode:
             bad.append(folder)
+    place = Path(a.folder[0]).resolve().parent / "모은결과"
+    result.gather(a.folder, place)
+    print(f"\n모든 폴더의 요약과 투수별 투구수: {place}")
     if bad:
         raise SystemExit(f"\n끝까지 돌지 못한 폴더: {', '.join(bad)}. 같은 명령을 다시 돌리면 이어서 합니다")
 
@@ -171,7 +176,7 @@ def main():
         """모든 경기의 결과를 새로 쓰고 요약한다."""
         lines = [desk.settle(g) for g in desk.games()]
         result.summary(out, lines + failed)
-        for q in lines:
+        for q in lines if len(lines) <= MANY else ():  # 많으면 요약 파일로 본다
             print(f"{q[0]}: 투구 {q[3]} (투수별 {q[4]}) | 남은 항목 {q[7]}" + (f" | {q[8]}" if q[8] else ""))
         print(f"\n기록지 {len(lines)}장 | 확정: AI와 일치 {sum(q[5] for q in lines)}, 사람 {sum(q[6] for q in lines)}"
               f", 기존 기록과 일치 {sum(q[9] for q in lines)}"

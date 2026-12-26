@@ -58,23 +58,33 @@ def skew_angle(gray):
     bw = _binary(cv2.resize(gray, None, fx=0.25, fy=0.25))
     h, w = bw.shape
     best, best_v = 0.0, -1.0
-    for a in np.arange(-3.0, 3.01, 0.1):
-        m = cv2.getRotationMatrix2D((w / 2, h / 2), a, 1.0)
-        v = float(np.var(cv2.warpAffine(bw, m, (w, h)).sum(axis=1)))
-        if v > best_v:
-            best, best_v = float(a), v
+
+    def search(angles):
+        nonlocal best, best_v
+        for a in angles:
+            m = cv2.getRotationMatrix2D((w / 2, h / 2), a, 1.0)
+            v = float(np.var(cv2.warpAffine(bw, m, (w, h)).sum(axis=1)))
+            if v > best_v:
+                best, best_v = float(a), v
+
+    search(np.arange(-3.0, 3.01, 0.1))
+    if abs(best) > 2.85:  # 더 많이 기울었다
+        search(np.arange(3.1, 8.01, 0.1) * np.sign(best))
     return best
 
 
-def load(path):
+def load(path, turn=False):
+    """turn: 거꾸로 찍힌 사진이면 돌려서 연다."""
     try:  # 윈도우의 cv2.imread는 한글 경로를 읽지 못한다
         img = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)
     except (OSError, cv2.error):
         img = None
     if img is None:
-        raise GridError(f"이미지를 읽을 수 없습니다: {path}")
+        raise GridError("이미지를 읽을 수 없습니다. 파일이 깨졌거나 사진이 아닙니다")
     if img.shape[0] > img.shape[1]:
         img = cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
+    if turn:
+        img = cv2.rotate(img, cv2.ROTATE_180)
     if img.shape[1] < MIN_WIDTH:
         k = MIN_WIDTH / img.shape[1]
         img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
@@ -276,8 +286,8 @@ def split_header(gray, cols, strip, header, rows, ys):
     return (top, header[0]), ([header] + rows)[:SLOTS]
 
 
-def detect(path):
-    img = load(path)
+def detect(path, turn=False):
+    img = load(path, turn)
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     xs, ys = line_positions(gray)
     bw, w = _binary(gray), img.shape[1]

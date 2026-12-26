@@ -19,7 +19,7 @@ def sheets(label_dir, image_dir):
             print(f"건너뜀(검수 전): {path.name}")
             continue
         n += 1
-        yield path.stem, d, grid.detect(Path(image_dir) / d["image"])
+        yield path.stem, d, grid.detect(Path(image_dir) / d["image"], d.get("turned", False))
     if not n:
         raise SystemExit(f"검수된 라벨(\"reviewed\": true)이 없습니다: {label_dir}")
 

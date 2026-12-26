@@ -14,12 +14,12 @@ SCORE = "점수표.txt"
 
 
 def clean(root):
-    """답을 모두 받은 질문 그림만 지운다. 목록과 답은 다음 실행에 쓰이므로 남긴다. (지운 수, 바이트, 남은 수)"""
+    """답을 모두 받았거나 사람이 이미 정한 질문 그림만 지운다. 목록과 답은 다음 실행에 쓰이므로 남긴다. (지운 수, 바이트, 남은 수)"""
     folder, count, size, left = Path(root) / "확인" / "AI", 0, 0, 0
-    done = ask.answers(folder)
+    done, chosen = ask.answers(folder), {i for p in (Path(root) / "확인").glob("*/사람.json") for i in queue.load(p)}
     for image in sorted(folder.glob("묶음*.png")):
         listed = image.with_name(image.stem + ".목록.json")
-        if listed.exists() and all(int(n) in done for n in queue.load(listed)["asked"]):
+        if listed.exists() and all(int(n) in done or chosen.issuperset(ids) for n, ids in queue.load(listed)["asked"].items()):
             size += image.stat().st_size
             image.unlink()
             count += 1
@@ -44,7 +44,7 @@ def measure(root, names=()):
         path = root / "학습자료" / f"{n}.json"
         d = labels.load_sheet(path) if path.exists() else {"reviewed": False}
         if d["reviewed"] and (root / "넣기" / d["image"]).exists():
-            sheets.append((n, d, grid.detect(root / "넣기" / d["image"])))
+            sheets.append((n, d, grid.detect(root / "넣기" / d["image"], d.get("turned", False))))
     if not sheets:
         return None
     quiet = lambda *_: None

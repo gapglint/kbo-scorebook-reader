@@ -60,7 +60,7 @@ class Desk:
                 while len(self.grids) >= 4:  # 사진은 메모리를 많이 쓴다
                     self.grids.pop(next(iter(self.grids)))
                 photo = next(p for p in self.photos() if p.stem == game)
-                self.grids[game] = grid.detect(photo)
+                self.grids[game] = grid.detect(photo, labels.load_sheet(self.check / game / "초벌.json").get("turned", False))
             return self.grids[game]
 
     def choose(self, game, item, value):

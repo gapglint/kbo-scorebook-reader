@@ -75,7 +75,7 @@ def run(root, names=(), quick=False, enough=ENOUGH):
         for p in now.iterdir():
             if not (new / p.name).exists():
                 shutil.copy(p, new)
-    marks = [(n, sheets[n], grid.detect(photos / sheets[n]["image"])) for n in test]
+    marks = [(n, sheets[n], grid.detect(photos / sheets[n]["image"], sheets[n].get("turned", False))) for n in test]
     quiet = lambda *_: None
     if now.is_dir():
         predict.use(now)

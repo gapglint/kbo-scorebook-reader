@@ -1,0 +1,28 @@
+name: 점검
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: run.bat로 설치
+        shell: cmd
+        run: call run.bat --left
+      - name: 단위 시험
+        shell: cmd
+        run: .venv\Scripts\python.exe -m unittest discover tests -t .
+      - name: run.bat로 처음부터 끝까지
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\flow.py cmd /c run.bat
+      - name: Git Bash의 run.sh로 처음부터 끝까지
+        shell: bash
+        run: .venv/Scripts/python.exe tests/flow.py "$(cygpath -w "$(command -v bash)")" ./run.sh
