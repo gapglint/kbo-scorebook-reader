@@ -18,7 +18,10 @@ from ..core import grid, labels, pitcher_table
 from . import crops, queue
 
 # 질문은 표준 입력으로 넘긴다. {image}는 그림 경로로 바뀐다
-CLI = {"claude": "claude -p --allowedTools Read", "codex": "codex exec -i {image} --skip-git-repo-check -s read-only -", "gemini": "gemini"}
+# claude는 그림을 읽는 데 필요 없는 도구 설명과 기본 지시문을 뺀다. 답은 그대로인데 한 번 부를 때 드는 토큰이 5분의 1쯤이 된다
+CLI = {"claude": "claude -p --allowedTools Read --tools Read --strict-mcp-config --disable-slash-commands --setting-sources user"
+                 " --system-prompt '그림 속 야구 기록 기호를 읽어 지시한 형식으로만 답한다.'", "codex": "codex exec -i {image} --skip-git-repo-check -s read-only -", "gemini": "gemini"}
+OLD = {"claude": "claude -p --allowedTools Read"}  # 위의 선택 항목을 모르는 예전 판
 SIZE = {"투구": (24, 6, 360), "타석": (16, 4, 340), "기록표": (40, 5, 270)}  # 한 장의 칸 수, 한 줄의 칸 수, 칸의 높이
 
 HEAD = """KBO 방식 손글씨 야구 기록지에서 잘라낸 칸들을 읽는다. 칸마다 왼쪽 위에 #번호가 있다. 흐린 부분은 이웃 칸이니 읽지 않는다.
@@ -123,12 +126,16 @@ def build(folder, games, names=False, kinds=tuple(ASK)):
     return [(p, b["kind"], [int(n) for n in b["asked"]]) for p, b in left]
 
 
+def _split(command):
+    return shlex.split(command.replace("\\", "\\\\") if os.name == "nt" else command)
+
+
 class Crew:
     """AI CLI 여럿을 동시에 부른다. 사진을 읽는 동안에도 묶음을 맡길 수 있다. 실패한 묶음은 답이 없는 채로 남아 다음에 다시 묻는다."""
     GIVE_UP = 5  # 이만큼 잇달아 실패하면 그만 부른다. 대개 사용 한도나 로그인 문제다
 
     def __init__(self, cli, at_once=3, timeout=600):
-        self.parts, self.timeout = shlex.split(CLI.get(cli, cli).replace("\\", "\\\\") if os.name == "nt" else CLI.get(cli, cli)), timeout
+        self.parts, self.old, self.timeout = _split(CLI.get(cli, cli)), _split(OLD.get(cli, "")), timeout
         self.program = shutil.which(self.parts[0])
         if self.program is None:
             raise SystemExit(f"AI CLI를 찾을 수 없습니다: {self.parts[0]}. 설치하고 로그인했는지 확인하세요")
@@ -157,12 +164,16 @@ class Crew:
         return error
 
     def _ask(self, image, kind, numbers):
-        args = [self.program, *(x.replace("{image}", str(image.resolve())) for x in self.parts[1:])]
+        parts = self.parts
+        args = [self.program, *(x.replace("{image}", str(image.resolve())) for x in parts[1:])]
         ask = f"그림: {image.resolve()}\n" + question([kind])
         try:
             r = subprocess.run(args, input=ask, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=self.timeout, cwd=image.parent)
         except subprocess.TimeoutExpired:
             return f"{image.stem}: {self.timeout}초 안에 답이 없습니다"
+        if r.returncode and self.old and parts != self.old and "unknown option" in r.stderr + r.stdout:
+            self.parts = self.old
+            return self._ask(image, kind, numbers)
         part = image.with_name(f"받는중{image.stem[2:]}.txt")  # 다른 묶음이 쓰다 만 답을 읽지 않게 다 쓴 뒤에 이름을 바꾼다
         part.write_text(r.stdout, encoding="utf-8")
         got = len(set(numbers) & set(_read(part)))

@@ -13,6 +13,8 @@ LOW = 0.18    # 이보다 흐린 봉우리는 보지 않는다
 DOUBT = (.2, .8)  # 흑백 교체선의 확률이 이 사이면 확인하도록 표시한다
 MARGIN = 1.0  # 두 번째로 그럴듯한 판독보다 이만큼(로그 확률) 앞서지 않으면 확인하도록 표시한다
 SHIFTS = ((0, 0), (0, -4), (0, 4), (-4, 0), (4, 0))
+BLANK = .03  # 처음 읽었을 때 어떤 기호의 확률도 이보다 낮으면 빈 칸이다. 이런 칸은 여러 번 읽어도 LOW에 못 미친다
+NO_CHANGE = .05  # 교체선도 마찬가지로, 처음에 이보다 낮으면 여러 번 읽어도 DOUBT에 못 미친다
 EVENTS = ("P1", "P2", "P3", "C")  # 투구가 아닌 표시
 STRIKES, BALLS = ("S", "W", "BW"), ("B", "V")
 # 규칙에 어긋난 기록도 실제로 있으므로(볼넷인데 볼이 3개만 적힌 칸 등) 막지 않고 불리하게만 한다
@@ -24,11 +26,20 @@ class PitchModel:
         self.session = session(path or BASE_MODEL)
 
     def maps(self, inputs):
-        x, out = np.asarray(inputs), 0
-        for dy, dx in SHIFTS:
+        """조금씩 밀어 여러 번 읽고 평균 낸다. 첫 번에 기호가 전혀 안 보이면 한 번으로 끝낸다."""
+        x = np.asarray(inputs)
+        out = self._sum(x, SHIFTS[:1])
+        rest = np.nonzero(out[:, :len(P.NAMES)].max(axis=(1, 2, 3)) >= BLANK)[0]
+        if len(rest):
+            out[rest] = (out[rest] + self._sum(x[rest], SHIFTS[1:])) / len(SHIFTS)
+        return out
+
+    def _sum(self, x, shifts):
+        out = 0
+        for dy, dx in shifts:
             z = self.session.run(None, {"strips": np.roll(x, (dy, dx), (2, 3)).astype(np.float32) / 255})[0]
             out = out + np.roll(1 / (1 + np.exp(-z)), (-dy // P.STRIDE, -dx // P.STRIDE), (2, 3))
-        return out / len(SHIFTS)
+        return out
 
 
 class ChangeModel:
@@ -39,11 +50,12 @@ class ChangeModel:
 
     def probs(self, inputs):
         """(칸마다 새 타자부터 바뀌었을 확률, [(타석 도중에 바뀌었을 확률, 가로지른 높이)])"""
-        x, top, rows = np.asarray(inputs).astype(np.float32) / 255, 0, 0
-        for dx in (-4, 0, 4):
-            z = self.session.run(None, {"strips": np.roll(x, dx, 3)})[0]
-            e = np.exp(z[:, 1:] - z[:, 1:].max(axis=1, keepdims=True))
-            top, rows = top + 1 / (1 + np.exp(-z[:, 0])) / 3, rows + e / e.sum(axis=1, keepdims=True) / 3
+        x = np.asarray(inputs).astype(np.float32) / 255
+        top, rows = self._sum(x, (0,))
+        rest = np.nonzero(np.maximum(top, 1 - rows[:, 0]) >= NO_CHANGE)[0]
+        if len(rest):
+            for a, more in zip((top, rows), self._sum(x[rest], (-4, 4))):
+                a[rest] = (a[rest] + more) / 3
         mid = []
         for p in rows:
             k = int(np.argmax(p[1:]))
@@ -51,6 +63,14 @@ class ChangeModel:
             w = p[1:][a:b]
             mid.append((float(1 - p[0]), float((w * (np.arange(a, b) * 8 + 4)).sum() / max(w.sum(), 1e-9))))
         return top, mid
+
+    def _sum(self, x, shifts):
+        top, rows = 0, 0
+        for dx in shifts:
+            z = self.session.run(None, {"strips": np.roll(x, dx, 3)})[0]
+            e = np.exp(z[:, 1:] - z[:, 1:].max(axis=1, keepdims=True))
+            top, rows = top + 1 / (1 + np.exp(-z[:, 0])), rows + e / e.sum(axis=1, keepdims=True)
+        return top, rows
 
 
 def is_grey(inputs):

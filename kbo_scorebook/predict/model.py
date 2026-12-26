@@ -13,6 +13,7 @@ MODELS = Path(__file__).parents[1] / "models"
 BASE_MODEL = f"{MODELS / 'base.onnx'},{MODELS / 'base2.onnx'}"  # 따로 학습한 두 모델의 확률을 평균 낸다
 SURE = 0.55  # 확률이 이보다 낮은 항목은 사람이 확인하도록 표시한다
 
+BLANK = .95  # 필기가 없는 칸이라고 이만큼 확신하면 여러 번 읽지 않는다
 DOUBTFUL = .93  # 사진 전체의 확신이 이보다 낮으면 거꾸로인지 의심한다
 SHIFTS = ((0, 0), (0, -4), (0, 4), (-4, 0), (4, 0))
 
@@ -29,8 +30,17 @@ class Model:
         self.names = [o.name for o in self.sessions[0].get_outputs()]
 
     def probs(self, inputs):
-        """{항목: (칸 수, 종류 수) 확률}. 조금씩 밀어 다섯 번 읽고 평균 낸다."""
-        runs = [self._once(m, np.roll(inputs, s, (2, 3))) for s in SHIFTS for m in self.sessions]
+        """{항목: (칸 수, 종류 수) 확률}. 조금씩 밀어 다섯 번 읽고 평균 낸다. 첫 번에 확실히 빈 칸이면 한 번으로 끝낸다."""
+        first = self._mean(inputs, SHIFTS[:1])
+        rest = np.nonzero(first["center"][:, CENTER.index("none")] < BLANK)[0]
+        if len(rest):
+            more = self._mean(inputs[rest], SHIFTS[1:])
+            for n in self.names:
+                first[n][rest] = (first[n][rest] + more[n] * (len(SHIFTS) - 1)) / len(SHIFTS)
+        return first
+
+    def _mean(self, inputs, shifts):
+        runs = [self._once(m, np.roll(inputs, s, (2, 3))) for s in shifts for m in self.sessions]
         return {n: np.mean([r[n] for r in runs], axis=0) for n in self.names}
 
     def _once(self, session, inputs):

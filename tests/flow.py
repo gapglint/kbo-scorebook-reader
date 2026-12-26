@@ -26,6 +26,8 @@ from pathlib import Path
 text = sys.stdin.buffer.read().decode("utf-8")
 image = Path(re.search("그림: (.+)", text)[1].strip())
 assert image.exists(), image
+if "claude" in sys.argv:
+    assert sys.argv[-1].endswith("답한다.") and sys.argv[-2] == "--system-prompt", sys.argv
 if "codex" in sys.argv:
     assert Path(sys.argv[sys.argv.index("-i") + 1]) == image, sys.argv
 asked = json.loads(image.with_name(image.stem + ".목록.json").read_text(encoding="utf-8"))["asked"]

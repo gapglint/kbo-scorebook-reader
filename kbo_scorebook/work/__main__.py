@@ -13,6 +13,7 @@
 """
 import argparse
 import glob
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -24,7 +25,7 @@ from . import ask, compare, learn, queue, read, result, review, sample, split, t
 from .desk import Desk
 
 MANY = 30
-TOGETHER = 20  # 사진을 이만큼 읽을 때마다 AI에 맡긴다. 너무 적으면 그림에 빈자리가 많아 토큰이 더 든다
+TOGETHER = 20, 100  # 사진을 이만큼(전체의 8분의 1, 이 범위 안에서) 읽을 때마다 AI에 맡긴다. 너무 적으면 그림에 빈자리가 많아 토큰이 더 든다
 
 
 def several(ap, a, typed):
@@ -81,7 +82,7 @@ def main():
     ap = argparse.ArgumentParser(prog="kbo_scorebook.work", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", nargs="*", default=["작업"], help="작업 폴더. 여럿이면 차례로 돌린다")
     ap.add_argument("--ai", help="claude, codex, gemini 또는 질문을 표준 입력으로 받는 명령. {image}는 그림 경로로 바뀐다")
-    ap.add_argument("--agents", type=int, default=3, help="--ai로 동시에 부를 AI 수(기본 3). 많을수록 빠르고 사용 한도에 빨리 닿는다")
+    ap.add_argument("--agents", type=int, help="--ai로 동시에 부를 AI 수(기본: CPU 수의 3분의 1, 적어도 3). 많을수록 빠르고 사용 한도에 빨리 닿는다")
     ap.add_argument("--ai-names", action="store_true", help="투수 이름 칸도 AI에 보낸다(기본은 보내지 않음)")
     ap.add_argument("--ask-only", action="store_true", help="그림과 질문만 만든다. 켜 둔 AI가 직접 답할 때")
     ap.add_argument("--only", choices=list(ask.ASK), nargs="+", default=list(ask.ASK), help="AI에 물을 종류(기본: 모두). 나머지는 사람이 본다")
@@ -154,7 +155,8 @@ def main():
         raise SystemExit("확장자만 다른 같은 이름의 사진이 있습니다. 이름을 바꿔 주세요")
     asks = check / "AI"
     asks.mkdir(parents=True, exist_ok=True)
-    crew = ask.Crew(a.ai, a.agents) if a.ai else None
+    agents = a.agents or min(16, max(3, (os.cpu_count() or 1) // 3))
+    crew = ask.Crew(a.ai, agents) if a.ai else None
 
     def send(games):
         """읽기가 끝나기를 기다리지 않고 AI에 맡긴다."""
@@ -168,7 +170,7 @@ def main():
             print(f"읽지 못함: {p.name}: {e}")
         elif crew:
             fresh[p.stem] = p, desk.items(p.stem)
-            if len(fresh) >= TOGETHER:
+            if len(fresh) >= max(TOGETHER[0], min(TOGETHER[1], len(photos) // 8)):
                 send(fresh)
                 fresh = {}
     games = desk.games()
@@ -183,7 +185,7 @@ def main():
     if crew:
         send(games)
         if crew.work:
-            print(f"AI에 묻는 중: 모두 {len(crew.work)}묶음, {a.agents}개씩 동시에", flush=True)
+            print(f"AI에 묻는 중: 모두 {len(crew.work)}묶음, {agents}개씩 동시에", flush=True)
         for e in crew.finish():
             print(" 실패", e)
         collect()
