@@ -78,7 +78,7 @@ def main():
             if cells:
                 real.mix_pitches(x, h, m, cells, rng, a.share, rare)
             x = torch.from_numpy(x).float().div_(255).mul_(float(np.random.uniform(.8, 1.1))).clamp_(0, 1)
-            loss = pitch_net.loss_fn(net(x.to(memory_format=torch.channels_last)), torch.from_numpy(h).float(), torch.from_numpy(m).float())
+            loss = net.loss(x.to(memory_format=torch.channels_last), torch.from_numpy(h).float(), torch.from_numpy(m).float())
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()

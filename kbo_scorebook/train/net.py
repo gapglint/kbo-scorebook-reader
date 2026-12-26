@@ -73,6 +73,8 @@ def load_weights(net, path):
     with np.load(path, allow_pickle=False) as z:  # 파일을 여는 것만으로 코드가 실행되지 않는다
         if any(k.startswith("order.") for k in z.files) and net.order is None:
             net.add_order()
+        if "threshold" in z.files and net.bunt is None:
+            net.add_bunt()
         net.load_state_dict({k: torch.from_numpy(z[k]) for k in z.files})
     return net
 
