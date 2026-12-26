@@ -104,6 +104,8 @@ CNN은 투구 기호처럼 작고 정해진 모양을 찾는 데 맞고, CPU로 
 ## 작업 폴더에서 나온 라벨
 `python -m kbo_scorebook.work --learn`(`work/learn.py`)이 나누기, 학습, 채점, 바꾸기를 한 번에 한다. 바꾸는 기준은 `better`에 있다. 학습자료에는 사람이 보지 않은(확인 표시가 없던) 칸도 지금 모델의 값으로 들어 있어 채점이 지금 모델에 조금 유리하다. 성적을 바깥에 말할 때는 사람이 원본과 전부 대조한 기록지로 `kbo_scorebook.score`를 따로 돌린다.
 
+`--export`(`work/tidy.py`)로 받은 모델을 기본 모델로 삼으려면 점수표를 보고 `tests/score.py`, `tests/score_pitches.py`, `tests/score_table.py`로 다시 잰 뒤 `.onnx`, `.npz`, `.json`을 `kbo_scorebook/models/`에 덮어쓴다. 깃에는 예전 모델도 남아 한 번에 20MB쯤 늘어난다.
+
 볼에 주루선이 닿은 모양은 "바로 위 투구의 표시"로 정해 두었다. 기록원에게 확인할 것.
 
 ## 코드 규칙

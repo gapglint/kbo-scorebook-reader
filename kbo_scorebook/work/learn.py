@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import predict, score
 from ..core import grid, labels
-from . import queue
+from . import queue, tidy
 
 ENOUGH = 5
 
@@ -82,14 +82,16 @@ def run(root, names=(), quick=False, enough=ENOUGH):
     old = score.run(marks, names, quiet)
     predict.use(new)
     got = score.run(marks, names, quiet)
-    score.report(len(marks), [("지금 모델", old), ("새 모델", got)])
+    text = tidy.table(len(marks), [("지금 모델", old), ("새 모델", got)])
+    print("\n" + text)
     if not better(old, got):
-        print(f"\n나아지지 않아 바꾸지 않았습니다. 새 모델은 {new} 에 남겨 두었습니다")
+        print(f"나아지지 않아 바꾸지 않았습니다. 새 모델은 {new} 에 남겨 두었습니다")
         return False
     if now.is_dir():
         last = root / "모델이전"
         shutil.rmtree(last, ignore_errors=True)
         now.rename(last)
     new.rename(now)
-    print(f"\n나아져서 새 모델로 바꿨습니다: {now}. 다음에 넣는 기록지부터 씁니다" + (" (전 모델은 모델이전)" if (root / "모델이전").is_dir() else ""))
+    (now / tidy.SCORE).write_text(text, encoding="utf-8")
+    print(f"나아져서 새 모델로 바꿨습니다: {now}. 다음에 넣는 기록지부터 씁니다" + (" (전 모델은 모델이전)" if (root / "모델이전").is_dir() else ""))
     return True

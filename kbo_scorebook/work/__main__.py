@@ -6,13 +6,15 @@
   python -m kbo_scorebook.work --review             남은 칸을 사람이 화면에서 고른다
   python -m kbo_scorebook.work --left               검수할 것이 얼마나 쌓였는지 본다. 검수 화면을 켜지 않아도 쌓인다
   python -m kbo_scorebook.work --learn              고친 기록지로 추가 학습하고 나아졌으면 새 모델로 바꾼다
+  python -m kbo_scorebook.work --clean              AI의 답을 받은 질문 그림을 지운다
+  python -m kbo_scorebook.work --export             학습된 모델과 점수표만 모델공유.zip으로 묶는다
 """
 import argparse
 
 from .. import predict
 from ..__main__ import roster
 from ..train.label import IMAGES
-from . import ask, compare, learn, queue, read, result, review
+from . import ask, compare, learn, queue, read, result, review, tidy
 from .desk import Desk
 
 
@@ -27,6 +29,8 @@ def main():
     ap.add_argument("--review", action="store_true", help="검수 화면을 연다")
     ap.add_argument("--left", action="store_true", help="검수할 것이 얼마나 쌓였는지만 본다")
     ap.add_argument("--learn", action="store_true", help="검수를 마친 기록지로 추가 학습한다")
+    ap.add_argument("--clean", action="store_true", help="답을 받은 질문 그림만 지운다")
+    ap.add_argument("--export", action="store_true", help="학습된 모델과 점수표만 압축한다")
     ap.add_argument("--quick", action="store_true", help="--learn이 끝까지 도는지만 본다")
     ap.add_argument("--roster", help="선수 명단(기본: 작업폴더/명단.txt)")
     ap.add_argument("--models", help="추가 학습한 모델 폴더(기본: 작업폴더/모델)")
@@ -46,6 +50,14 @@ def main():
     names = roster(a.roster or (root / "명단.txt" if (root / "명단.txt").exists() else None))
     if a.learn:
         learn.run(root, names, a.quick)
+        return
+    if a.export:
+        path, text = tidy.export(root, names)
+        print(f"{text}\n{path.resolve()} ({path.stat().st_size / 1e6:.0f}MB)\n사진, 정답, 이름은 넣지 않았습니다. 올리거나 보내지 않았으니 직접 전달하세요")
+    if a.clean:
+        count, size, left = tidy.clean(root)
+        print(f"질문 그림 {count}장을 지웠습니다({size / 1e6:.0f}MB)" + (f". 답이 없는 {left}장은 남겼습니다" if left else ""))
+    if a.export or a.clean:
         return
     models = a.models or (root / "모델" if (root / "모델").is_dir() else None)
     if models:
