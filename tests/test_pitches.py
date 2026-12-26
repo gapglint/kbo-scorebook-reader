@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -54,13 +55,19 @@ class PitchTest(unittest.TestCase):
         self.assertEqual([(t["pitches"], t["batters"]) for t in R.by_pitcher(rows)], [(3, 1), (1, 1)])
 
     def test_red_wave_on_top_and_left_is_a_change(self):
-        x = np.zeros((3, P.HEIGHT, P.WIDTH), np.uint8)
-        x[2] = P.strip_mask(20)
-        self.assertFalse(R.red_change(x))
-        x[1, 12:15, 60:150] = 200
-        self.assertFalse(R.red_change(x))  # 위쪽 선만으로는 정하지 않는다
-        x[1, 12:120, 58:61] = 200
-        self.assertTrue(R.red_change(x))
+        def edges(*lines):
+            image = np.full((400, 500, 3), 250, np.uint8)
+            for y, x in lines:
+                image[y, x] = (90, 90, 230)
+            return R.red_change(R.red_edges(SimpleNamespace(image=image, cols=[(100, 200), (200, 300)], rows=[(100, 200)]), 1, 0))
+        top, left, tail = (slice(98, 101), slice(198, 300)), (slice(98, 190), slice(196, 199)), (slice(98, 101), slice(100, 225))
+        self.assertEqual(edges(), (None, False))
+        self.assertEqual(edges(top, left), (True, False))
+        self.assertEqual(edges(top), (None, False))        # 위쪽 선만으로는 정하지 않는다
+        self.assertEqual(edges(tail), (False, False))      # 앞 이닝 칸의 교체선이 넘어온 끝자락
+        self.assertEqual(edges(left), (False, False))      # 타자를 바꿀 때 긋는 세로선
+        self.assertEqual(edges((slice(98, 101), slice(198, 245)), left), (True, False))  # 짧게 그은 윗선
+        self.assertEqual(edges(tail, left), (True, True))
         m = R.add_change(spots(({"H": .9}, 0, 0, 20, 7)), True)
         self.assertEqual(R.text(R.decode(R.peaks(m), "out")), "C H")
 

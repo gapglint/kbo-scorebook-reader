@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 
 from ..core import pitches as P
+from ..core.cells import RED_BYTE, redness
 from .text import session
 
 BASE_MODEL = Path(__file__).parents[1] / "models" / "pitches.onnx"
@@ -78,13 +79,29 @@ def is_grey(inputs):
     return np.mean([(x[1] > 70).mean() for x in inputs]) < 2e-4
 
 
-def red_change(x):
-    """칸 위쪽과 왼쪽을 따라 붉은 물결선이 있으면 True(색이 있는 기록지에서만 쓸 수 있다)."""
-    red, left = x[1] > 70, int(np.argmax(x[2][0] > 0))
-    h = P.HEIGHT
-    top = red[:round(.115 * h), max(0, left - 4):].any(axis=0).mean()
-    side = red[round(.04 * h):round(.78 * h), max(0, left - 14):left + 12].any(axis=1).mean()
-    return top > .3 and side > .4
+def red_edges(grid, col, row):
+    """칸의 붉은 선이 덮은 비율: (왼쪽 칸 윗변의 끝, 윗변, 윗변의 뒤 절반, 왼쪽 변). 투구란 둘레가 아니라 칸 전체를 본다."""
+    (x0, x1), (y0, y1) = grid.cols[col], grid.rows[row]
+    w, h = x1 - x0, y1 - y0
+    left, up = max(0, round(x0 - .45 * w)), max(0, round(y0 - .12 * h))
+    red = cv2.LUT(redness(grid.image[up:round(y0 + .75 * h), left:round(x1)]), RED_BYTE) > 70
+    x, y, a, b = round(x0) - left, round(y0) - up, max(0, round(x0 - .12 * w) - left), round(x0 + .05 * w) - left
+    top, side = red[:round(y0 + .12 * h) - up].any(axis=0), red[y:, a:b].any(axis=1)
+    share = lambda v: float(v.mean()) if v.size else 0.0
+    return share(top[:a]), share(top[x:]), share(top[x:][(len(top) - x) // 2:]), share(side)
+
+
+def red_change(edges):
+    """(새 타자부터 교체인지, 확인이 필요한지). 교체선은 칸의 왼쪽 위 모서리에서 시작해 윗변과 왼쪽 변을 따라 긋는다. 모르면 None
+
+    실제 컬러 기록지에서 교체 칸은 두 변 모두 .26을 넘었고, 다른 칸은 둘 가운데 하나가 늘 .06 아래였다."""
+    before, top, back, side = edges
+    came = before > .5 and back < .15  # 왼쪽 칸에서 이어져 와 끊긴 선. 앞 이닝 칸의 교체선이 넘어온 끝자락이다
+    if top > .22 and side > .35:
+        return True, came
+    if came and side < .15 or side > .35 and top < .1:  # 왼쪽 세로선만 있는 것은 타자 교체나 위 칸에서 내려온 꼬리다
+        return False, False
+    return None, min(top, side) > .12
 
 
 def red_rows(x):
@@ -226,11 +243,18 @@ def read_pitches(grid, results=None, model=None, cols=None):
     top, mid = ChangeModel().probs(x) if CHANGE_MODEL.exists() else (np.zeros(len(x)), [(0.0, 0.0)] * len(x))
     grey = is_grey(inputs.values())
     low = DOUBT[0] if grey else COLOR_DOUBT
+    doubt = set()
     if not grey:  # 붉은 펜이 있으면 교체선은 색으로 가리는 쪽이 확실하다. 검은 가로선은 주루다
-        top = [float(red_change(v)) for v in x]
+        shape = [red_change(red_edges(grid, *k)) for k in keys]
+        top = [float(v is True) for v, _ in shape]
         maps, c, upper = maps.copy(), P.NAMES.index("C"), max(2, P.HEIGHT // P.STRIDE // 12) + 3
         for i, v in enumerate(x):
             red = red_rows(v)
+            change, unsure = shape[i]
+            if change is False:
+                maps[i, c, :upper] *= .1
+            if unsure or change is None and maps[i, c, :upper].max() > .3:
+                doubt.add(keys[i])  # 투구 모델만 교체로 보았다. 색이 바랜 사진일 수 있다
             maps[i, c, upper:][~red[upper:]] *= .1
             if mid[i][0] > .5 and not red[min(len(red) - 1, int(mid[i][1] // P.STRIDE))]:
                 mid[i] = (.5, mid[i][1])  # 교체로 세지 않고 확인 표시만 남긴다
@@ -242,6 +266,7 @@ def read_pitches(grid, results=None, model=None, cols=None):
             found = peaks(add_change(m, p > .5))
             d = decode(add_crossing(found, y) if q > .5 else found, result)
             d["unsure"] = d["unsure"] or any(low < v < DOUBT[1] for v in (p, q))
+        d["unsure"] = d["unsure"] or k in doubt and bool(d["count"] or result)
         out[k] = d
     return out
 

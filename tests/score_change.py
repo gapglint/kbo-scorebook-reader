@@ -57,7 +57,7 @@ def main():
                 continue
             top, mid = model.probs(x)
             if not grey:
-                top = np.maximum(top, [float(R.red_change(v)) for v in x])
+                top = np.array([float(R.red_change(R.red_edges(g, *k))[0] is True) for k in cells])
             seqs = [truth.get(k, "").split() for k in keys]
             real, inner = np.array([q[:1] == ["C"] for q in seqs]), np.array(["C" in q[1:] for q in seqs])
             used = np.array([bool(truth.get(k)) for k in keys])
