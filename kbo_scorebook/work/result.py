@@ -29,8 +29,8 @@ KIND = {"S": "스트라이크", "W": "헛스윙", "F": "파울", "B": "볼", "H"
 BLURRY = .9  # 사진 전체의 확신이 이보다 낮으면 요약에 적는다
 
 
-def write(folder, name, d, items, wrong=None):
-    """경기 하나의 결과를 쓰고 요약 한 줄을 돌려준다. wrong: 기존 기록과 다른 곳. 기존 기록이 없으면 None"""
+def write(folder, name, d, items, wrong=None, known=()):
+    """경기 하나의 결과를 쓰고 요약 한 줄을 돌려준다. wrong: 기존 기록과 다른 곳. 기존 기록이 없으면 None. known: 기존 기록의 투수 이름들(등판 순서)"""
     readings = [(int(c) - 1, r) for c, r in d["columns"].items()]
     pas = game.assemble(readings)
     read = {}
@@ -54,7 +54,7 @@ def write(folder, name, d, items, wrong=None):
         start = pitcher if q["pitches"] and q["pitches"][0]["kind"] == "C" else first
         who[q["column"], q["slot"]] = f"{start + 1}" if start == pitcher else f"{start + 1}→{pitcher + 1}"
     table = d["pitchers"]
-    names = [t["name"] for t in table] if len(table) == len(counted) else []
+    names = next((n for n in (list(known), [t["name"] for t in table]) if n and len(n) == len(counted)), [])  # 투수 수가 다르면 누구인지 알 수 없다
     folder = Path(folder)
     _csv(folder / f"{name}-타석.csv", ["이닝", "타순", "투수 순번", "투구", "투구수", "타석 결과", "결말", "2루", "3루", "홈", "확인"],
          [[q["inning"], q["slot"], who[q["column"], q["slot"]], q["text"], q["count"], getattr(p, "result", ""), getattr(p, "center", "") or "",
@@ -71,7 +71,7 @@ def write(folder, name, d, items, wrong=None):
             elif k in KIND:
                 n += k in pitches.P.PITCHES
                 balls.append([name, q["inning"], q["slot"], who_, n if k in pitches.P.PITCHES else "", k, KIND[k], f"{b}-{s}",
-                              "주루" if p["running"] else "", mark("투구", key)])
+                              "주루" if p["running"] else "", mark("투구", key), names[who_ - 1] if 0 < who_ <= len(names) else ""])
                 b += k in ("B", "V")
                 s = min(2, s + 1) if k in ("F", "S", "W", "BW", "BF") else s
     _balls[name] = balls
@@ -104,7 +104,7 @@ _asks, _balls, _counts = {}, {}, {}  # 경기마다 고객사에 물어볼 줄, 
 
 
 def summary(folder, lines):
-    _csv(Path(folder) / "투구.csv", ["경기", "이닝", "타순", "투수 순번", "몇 구째", "기호", "종류", "던지기 전 볼-스트라이크", "주루", "확인"],
+    _csv(Path(folder) / "투구.csv", ["경기", "이닝", "타순", "투수 순번", "몇 구째", "기호", "종류", "던지기 전 볼-스트라이크", "주루", "확인", "투수 이름"],
          [r for q in lines for r in _balls.get(q[0], ())])
     _csv(Path(folder) / "투수별투구수.csv", ["경기", "순번", "이름", "시작", "투구란에서 센 투구수", "상대 타자", *pitches.P.PITCHES, "경기에 남은 확인"],
          [[*r, q[7]] for q in lines for r in _counts.get(q[0], ())])

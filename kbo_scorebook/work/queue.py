@@ -3,6 +3,9 @@
 모델과 AI가 따로 읽은 값이 같으면 확정하고, 다르면 사람이 정한다. 사람의 값이 늘 우선한다.
 """
 import json
+import os
+import threading
+import time
 from pathlib import Path
 
 from ..core import labels, pitches as P
@@ -108,9 +111,17 @@ def load(path):
 
 
 def save(path, data):
-    """쓰는 도중 꺼져도 앞 파일이 남게 한다."""
+    """쓰는 도중 꺼져도 앞 파일이 남게 한다. 읽는 쪽과 검수 화면이 같은 파일을 동시에 써도 된다."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(path.name + ".part")
+    part = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.part")
     part.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    part.replace(path)
+    for wait in (.05, .1, .2, .5, 1, None):
+        try:
+            part.replace(path)
+            return
+        except PermissionError:  # 윈도우는 다른 쪽이 읽는 동안 바꾸지 못하게 한다
+            if wait is None:
+                part.unlink(missing_ok=True)
+                raise
+            time.sleep(wait)

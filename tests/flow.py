@@ -110,6 +110,12 @@ with tempfile.TemporaryDirectory() as t:
     assert review("--sample", "5", b) == 5
     assert "5개 확인" in (b / "결과/표본정확도.txt").read_text(encoding="utf-8")
 
+    (b / "대조").mkdir()  # 이름만 있는 대조 파일
+    (b / "대조/투수.csv").write_text("경기,순번,이름\n둘째 경기,1,가나다\n둘째 경기,2,라마바\n둘째 경기,3,사아자\n", encoding="utf-8")
+    run("--pitches", b)
+    assert [(q["이름"], q["투구란에서 센 투구수"]) for q in table(b / "결과/투수별투구수.csv")] == list(zip(("가나다", "라마바", "사아자"), COUNTS.split(" · ")))
+    assert {q["투수 이름"] for q in table(b / "결과/투구.csv")} == {"가나다", "라마바", "사아자"}
+
     origin = root / "원본"
     for year in ("2001", "2002"):
         (origin / year).mkdir(parents=True)
@@ -117,7 +123,10 @@ with tempfile.TemporaryDirectory() as t:
     run("--split", origin, "--size", "1", root / "나눔")
     assert [p.relative_to(root / "나눔").as_posix() for p in sorted((root / "나눔").glob("*/넣기/*.jpg"))] == ["묶음001/넣기/2001_개막전.jpg", "묶음002/넣기/2002_개막전.jpg"]
     assert "0장을 새로" in run("--split", origin, "--size", "1", root / "나눔")
+    (root / "나눔/대조").mkdir()
+    (root / "나눔/대조/투수.csv").write_text("경기,순번,이름\n" + "".join(f"{g},{i},{g[:4]}투수{i}\n" for g in ("2001_개막전", "2002_개막전", "없는 경기") for i in (1, 2, 3)), encoding="utf-8")
     out = run("--pitches", "--ai", "claude", "--per-hour", "3600", root / "나눔" / "묶음*")
+    assert {q["이름"] for q in table(root / "나눔/모은결과/투수별투구수.csv")} == {f"{y}투수{i}" for y in (2001, 2002) for i in (1, 2, 3)}
     assert out.index("읽기 2/2") < out.index("답 ")
     assert [q["폴더"] for q in table(root / "나눔/모은결과/전체요약.csv")] == ["묶음001", "묶음002"]
 

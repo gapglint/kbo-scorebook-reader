@@ -20,6 +20,9 @@ class Desk:
             p.mkdir(parents=True, exist_ok=True)
         self.sampled = self.check / "표본.json"
         self.refs = compare.load(self.root)  # 기존 기록
+        if not (self.root / "대조").exists():  # 위 폴더의 것이면 이 묶음의 경기만
+            mine = {p.stem for p in self.photos()}
+            self.refs = {g: r for g, r in self.refs.items() if g in mine}
         self._fixed = 0, {}
         self.rules = rules  # False면 규칙으로 정하지 않고 모두 사람이 본다
         self.table = {}
@@ -106,7 +109,7 @@ class Desk:
         d, ref = labels.load_sheet(self.check / game / "초벌.json"), self.refs.get(game)
         wrong = compare.check(d, items, ref) if ref else None
         d = queue.apply(d, items)
-        line = result.write(self.out, game, d, items, wrong)
+        line = result.write(self.out, game, d, items, wrong, compare.listed(ref))
         done = all(q["human"] is not None or queue.settled(q)[1] for q in items)  # 사람도 모르는 값은 그 값만 학습에서 빠진다
         d.update(reviewed=done, labeler="model+ai+human" if any(q["ai"] for q in items) else "model+human")
         queue.save(self.study / f"{game}.json", d)

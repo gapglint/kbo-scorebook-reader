@@ -24,6 +24,8 @@ def load(root):
     out = {}
     for name, (order, _) in FILES.items():
         path = Path(root) / "대조" / f"{name}.csv"
+        if not path.exists() and Path(root).resolve().name.startswith("묶음"):  # --split으로 나눈 폴더는 위에 둔 것 하나를 함께 쓴다
+            path = Path(root).resolve().parent / "대조" / f"{name}.csv"
         if not path.exists():
             continue
         with open(path, encoding="utf-8-sig", newline="") as f:
@@ -49,6 +51,11 @@ def load(root):
 
 def names(ref):
     return tuple("".join(r["이름"].split()) for r in ref["투수"].values() if r.get("이름")) if ref else ()
+
+
+def listed(ref):
+    """등판 순서대로 투수 이름. 이름이 없는 투수는 빈칸"""
+    return [ref["투수"][i].get("이름", "") for i in sorted(ref["투수"])] if ref else []
 
 
 def _pitchers(d):
