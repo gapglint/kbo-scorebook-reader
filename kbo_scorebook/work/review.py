@@ -67,7 +67,7 @@ def running(folder, port, show=True):
 
 def serve(desk, port=0, show=True):
     """고른 값은 그때그때 저장한다. 켜 둔 동안 새로 읽은 기록지도 화면에 나타난다. "검수 마치기"를 누르면 멈춘다."""
-    folder, token, tables = desk.root, secrets.token_urlsafe(16), {}
+    folder, token, tables = desk.place, secrets.token_urlsafe(16), {}
     page = (Path(__file__).parent / "review.html").read_text(encoding="utf-8").replace("__TOKEN__", token)
 
     def find(key):

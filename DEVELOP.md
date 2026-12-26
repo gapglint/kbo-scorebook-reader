@@ -170,6 +170,15 @@ python -m kbo_scorebook 기록지.jpg --pitch-count 22,20,59 --pitchers 가:85,�
 
 아웃 순번은 `base` 안의 따로 떨어진 가지(`order`)가 가린다. 병살처럼 한 번에 둘이 아웃될 때 순번이 뒤바뀐 라벨을 배워 틀리던 것을, 라벨을 고친 뒤 이 가지만 학습해 풀었다. 나머지 가중치를 얼려 다른 항목이 나빠지지 않았다. 다른 약한 곳도 이렇게 고치는 것이 안전하다.
 
+```
+# 진루만 배우고 타석 결과, 가운데 표시, 순번은 그대로 둔다(base2도 따로)
+python -m kbo_scorebook.train.fit --part moves --base kbo_scorebook/models/base --labels 라벨 --images 사진 --out 새모델/base
+# 드문 기호를 더 자주 보여 준다
+python -m kbo_scorebook.train.pitch_fit --base kbo_scorebook/models/pitches --labels 라벨 --images 사진 --share .6 --rare BW,BF --lr 6e-4 --cells 64000 --out 새모델/pitches
+```
+
+`fit`은 칸 그림을 모두 메모리에 올린다. 한 칸에 32KB라 10만 칸이면 3GB쯤이다.
+
 아래는 가짜 글씨만 배운 모델로 실제 기록지 3장을 잰 것이다. 지금 모델은 투구 383/385, 확인할 칸 21개, 표시 없이 틀린 칸 0개다. 정답은 `tests/pitch_truth.py`, 만든 방법은 위의 "정답은 어떻게 만들었나", 채점은 `python -m tests.score_pitches`):
 
 | 항목 | 2023년 2장 | 2007년 흑백 1장 |

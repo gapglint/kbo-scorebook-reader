@@ -105,10 +105,13 @@ def shifted(x, r, size=4):
     return np.roll(x, (dy, dx), (-2, -1)), dx, dy
 
 
-def mix_pitches(x, heat, mask, cells, r):
+def mix_pitches(x, heat, mask, cells, r, share=SHARE, rare=()):
+    """rare: 드문 기호의 번호. 실제 칸의 열에 셋은 이 기호가 든 칸에서 고른다."""
     from .pitch_synth import target
-    for i in range(int(len(x) * SHARE)):
-        a, marks = cells[r.integers(len(cells))]
+    few = [q for q in cells if any(m[0] in rare for m in q[1])] if rare else []
+    for i in range(int(len(x) * share)):
+        pool = few if few and r.random() < .3 else cells
+        a, marks = pool[r.integers(len(pool))]
         x[i], dx, dy = shifted(a, r)
         heat[i], mask[i] = target([(k, run, over, u + dx, v + dy) for k, run, over, u, v in marks])
 

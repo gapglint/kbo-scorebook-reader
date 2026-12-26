@@ -90,16 +90,34 @@ def _erase(x, rng, p=.3):
         x[i, 0, a:a + h, b:b + w] = 0 if rng.random() < .8 else float(rng.uniform(.3, 1))
 
 
+def freeze(net, part):
+    """part(moves 또는 order)만 배우게 한다. 나머지는 가중치도 정규화 통계도 바뀌지 않아 다른 항목의 판독이 그대로다."""
+    if getattr(net, part) is None:
+        net.add_order()
+    for p in net.parameters():
+        p.requires_grad_(False)
+    for p in getattr(net, part).parameters():
+        p.requires_grad_(True)
+    net.part = part
+
+
+def _learning(net):
+    net.train()
+    if getattr(net, "part", None):
+        net.eval()
+        getattr(net, net.part).train()
+
+
 def train(net, chunks, total, lr, batch=128, extra=None, extra_share=.3):
     """chunks: 매번 새로 그린 (입력, 정답) 묶음. 끝까지 학습한 가중치 대신 최근 가중치의 평균(EMA)을 돌려준다.
     extra: 실제 라벨. 한 묶음의 extra_share 만큼 섞어 합성 데이터에서 배운 것을 잊지 않게 한다."""
     net.to(memory_format=torch.channels_last)  # CPU에서 약 1.5배 빠르다
-    opt = torch.optim.AdamW(net.parameters(), lr, weight_decay=.01)
+    opt = torch.optim.AdamW([p for p in net.parameters() if p.requires_grad], lr, weight_decay=.01)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, lr, total_steps=total, pct_start=.15)
     ema = AveragedModel(net, multi_avg_fn=N.average, use_buffers=True)
     rng, t0 = np.random.default_rng(0), time.time()
     for e, (x, y) in enumerate(chunks, 1):
-        net.train()
+        _learning(net)
         losses = []
         for i in range(len(x) // batch):
             bx, by = x[i * batch:(i + 1) * batch], y[i * batch:(i + 1) * batch]
@@ -138,6 +156,7 @@ def main():
     ap.add_argument("--base", help="추가 학습의 출발 모델(확장자 없는 경로)")
     ap.add_argument("--labels")
     ap.add_argument("--images")
+    ap.add_argument("--part", choices=["moves", "order"], help="진루(moves)나 아웃 순번(order)만 배우고 나머지는 그대로 둔다. --base가 있어야 한다")
     ap.add_argument("--synthetic", type=int, default=30000, help="한 회에 새로 그리는 합성 칸 수")
     ap.add_argument("--epochs", type=int, default=12)
     ap.add_argument("--lr", type=float)
@@ -146,10 +165,14 @@ def main():
     a = ap.parse_args()
     if bool(a.labels) != bool(a.images):
         ap.error("--labels와 --images는 함께 써야 합니다")
+    if a.part and not a.base:
+        ap.error("--part는 --base와 함께 써야 합니다")
     torch.manual_seed(a.seed)
     net = N.CellNet()
     if a.base:
         N.load_weights(net, a.base + ".npz")
+    if a.part:
+        freeze(net, a.part)
     vx, vy = synthetic(4000, a.seed * 1000 + 999, a.workers)
     extra, real = None, {}
     if a.labels:
@@ -164,7 +187,7 @@ def main():
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     N.save_weights(net, a.out + ".npz")
     N.export_onnx(net, a.out + ".onnx")
-    info = {"base": Path(a.base).name if a.base else None, "synthetic": a.synthetic * a.epochs, "epochs": a.epochs, "seed": a.seed,
+    info = {"base": Path(a.base).name if a.base else None, "synthetic": a.synthetic * a.epochs, "epochs": a.epochs, "seed": a.seed, "part": a.part,
             "real_sheets": len(real), "real_cells": 0 if extra is None else len(extra[0]), "synthetic_accuracy": acc}
     Path(a.out + ".json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
 

@@ -13,11 +13,13 @@ from . import compare, queue, result
 
 class Desk:
     def __init__(self, root):
-        self.root = Path(root)
+        self.root = self.place = Path(root)  # place: 어느 검수 화면인지 가리는 자리
         self.inbox, self.check, self.out, self.study = (self.root / n for n in ("넣기", "확인", "결과", "학습자료"))
         for p in (self.inbox, self.check, self.out, self.study):
             p.mkdir(parents=True, exist_ok=True)
+        self.sampled = self.check / "표본.json"
         self.refs = compare.load(self.root)  # 기존 기록
+        self._fixed = 0, {}
         self.grids, self.lock = {}, RLock()
 
     def photos(self):
@@ -28,7 +30,25 @@ class Desk:
         chosen = queue.load(chosen) if chosen.exists() else {}
         for q in out:
             q["human"] = chosen.get(q["id"], q["human"])
+        have = {q["id"]: q for q in out}
+        for s in self.fixed().get(game, ()):  # 표본에서 틀린 것으로 드러난 칸
+            q = have.get(s["id"])
+            if q is None:
+                out.append({k: s[k] for k in ("id", "kind", "key", "field", "model", "ai", "human")})
+            elif q["human"] is None:
+                q["human"] = s["human"]
         return out
+
+    def fixed(self):
+        """{경기: 표본 확인에서 고친 칸들}"""
+        when = self.sampled.stat().st_mtime_ns if self.sampled.exists() else 0
+        if when != self._fixed[0]:
+            rows = {}
+            for q in queue.load(self.sampled):
+                if q["human"] not in (None, queue.UNKNOWN, q["model"]):
+                    rows.setdefault(q["game"], []).append(q)
+            self._fixed = when, rows
+        return self._fixed[1]
 
     def games(self):
         """읽기를 마친 경기만 {경기: (사진, 항목들)}"""

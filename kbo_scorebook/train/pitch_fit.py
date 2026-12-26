@@ -47,14 +47,18 @@ def main():
     ap.add_argument("--labels", help="검수한 라벨 폴더. --images와 함께 주면 실제 칸을 섞어 학습한다")
     ap.add_argument("--images")
     ap.add_argument("--cells", type=int, default=160000)
+    ap.add_argument("--share", type=float, default=real.SHARE, help="한 묶음에서 실제 칸의 비율")
+    ap.add_argument("--rare", default="", help="더 자주 보여 줄 드문 기호. 예: BW,BF")
     ap.add_argument("--lr", type=float, default=3e-3)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--workers", type=int, default=2)
     a = ap.parse_args()
+    rare = [R.P.NAMES.index(k) for k in a.rare.split(",") if k]
     cells, rng = [], np.random.default_rng(a.seed)
     if a.labels:
         cells = real.strips(a.labels, a.images)
-        print(f"실제 칸 {len(cells)}개를 섞습니다", flush=True)
+        few = sum(any(m[0] in rare for m in q[1]) for q in cells)
+        print(f"실제 칸 {len(cells)}개를 섞습니다" + (f"({a.rare}가 든 칸 {few}개)" if rare else ""), flush=True)
     torch.manual_seed(a.seed)
     torch.set_num_threads(3)
     net, total, t0, losses = pitch_net.PitchNet(), a.cells // BATCH, time.time(), []
@@ -72,7 +76,7 @@ def main():
                 sent += 1
             x, h, m = queue.pop(0).result()
             if cells:
-                real.mix_pitches(x, h, m, cells, rng)
+                real.mix_pitches(x, h, m, cells, rng, a.share, rare)
             x = torch.from_numpy(x).float().div_(255).mul_(float(np.random.uniform(.8, 1.1))).clamp_(0, 1)
             loss = pitch_net.loss_fn(net(x.to(memory_format=torch.channels_last)), torch.from_numpy(h).float(), torch.from_numpy(m).float())
             opt.zero_grad(set_to_none=True)

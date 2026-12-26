@@ -5,25 +5,67 @@
   python -m kbo_scorebook.work --ai claude          켜 둔 AI 없이 로그인된 CLI를 부른다(claude, codex, gemini 또는 직접 쓴 명령)
   python -m kbo_scorebook.work --ai claude --agents 8   많이 읽을 때. 읽는 동안 AI 8개가 바로 뒤따라 확인한다
   python -m kbo_scorebook.work --review             남은 칸을 사람이 화면에서 고른다
+  python -m kbo_scorebook.work --sample 200         확정된 칸을 무작위로 뽑아 사람이 확인하고 실제로 틀린 비율을 잰다
   python -m kbo_scorebook.work --left               검수할 것이 얼마나 쌓였는지 본다. 검수 화면을 켜지 않아도 쌓인다
   python -m kbo_scorebook.work --learn              고친 기록지로 추가 학습하고 나아졌으면 새 모델로 바꾼다
   python -m kbo_scorebook.work --clean              AI의 답을 받은 질문 그림을 지운다
   python -m kbo_scorebook.work --export             학습된 모델과 점수표만 모델공유.zip으로 묶는다
 """
 import argparse
+import subprocess
+import sys
 
 from .. import predict
 from ..__main__ import roster
 from ..train.label import IMAGES
-from . import ask, compare, learn, queue, read, result, review, tidy
+from . import ask, compare, learn, queue, read, result, review, sample, tidy
 from .desk import Desk
 
 TOGETHER = 20  # 사진을 이만큼 읽을 때마다 AI에 맡긴다. 너무 적으면 그림에 빈자리가 많아 토큰이 더 든다
 
 
+def several(ap, a):
+    """폴더를 하나씩 끝까지 돌린다. 한 폴더가 CPU를 모두 쓰므로 동시에 돌리지 않는다."""
+    if a.review or a.sample or a.ask_only or a.learn or a.export:
+        ap.error("이 일은 폴더 하나씩 하세요")
+    rest, bad = [x for x in sys.argv[1:] if x not in a.folder], []
+    for n, folder in enumerate(a.folder, 1):
+        print(f"\n=== {n}/{len(a.folder)} {folder}", flush=True)
+        if subprocess.run([sys.executable, "-m", "kbo_scorebook.work", *rest, folder]).returncode:
+            bad.append(folder)
+    if bad:
+        raise SystemExit(f"\n끝까지 돌지 못한 폴더: {', '.join(bad)}. 같은 명령을 다시 돌리면 이어서 합니다")
+
+
+def show(desk, a):
+    """검수 화면을 열고 마칠 때까지 기다린다."""
+    server = review.serve(desk, a.port, not a.no_browser)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    server.server_close()
+
+
+def check_sample(a):
+    desk = sample.Sample(a.folder)
+    if review.running(desk.place, a.port, not a.no_browser):
+        return
+    if not desk.draw(a.sample):
+        raise SystemExit("확정된 투구 칸이 없습니다. 기록지를 먼저 읽으세요")
+    if any(q["human"] is None for q in desk.rows):
+        show(desk, a)
+    plain = Desk(a.folder)
+    for g in plain.fixed():
+        plain.settle(g)
+    text = sample.report(desk.rows)
+    (desk.out / "표본정확도.txt").write_text(text, encoding="utf-8")
+    print("\n" + text + f"\n{desk.out / '표본정확도.txt'}")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="kbo_scorebook.work", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("folder", nargs="?", default="작업")
+    ap.add_argument("folder", nargs="*", default=["작업"], help="작업 폴더. 여럿이면 차례로 돌린다")
     ap.add_argument("--ai", help="claude, codex, gemini 또는 질문을 표준 입력으로 받는 명령. {image}는 그림 경로로 바뀐다")
     ap.add_argument("--agents", type=int, default=3, help="--ai로 동시에 부를 AI 수(기본 3). 많을수록 빠르고 사용 한도에 빨리 닿는다")
     ap.add_argument("--ai-names", action="store_true", help="투수 이름 칸도 AI에 보낸다(기본은 보내지 않음)")
@@ -31,6 +73,7 @@ def main():
     ap.add_argument("--only", choices=list(ask.ASK), nargs="+", default=list(ask.ASK), help="AI에 물을 종류(기본: 모두). 나머지는 사람이 본다")
     ap.add_argument("--pitches", action="store_true", help="투구 종류만 읽는다. 타석 결과와 투수 기록표는 묻지 않아 빠르고 검수할 것도 적다")
     ap.add_argument("--review", action="store_true", help="검수 화면을 연다")
+    ap.add_argument("--sample", type=int, nargs="?", const=200, help="확정된 투구 칸을 무작위로 뽑아(기본 200칸) 사람이 확인하고 실제로 틀린 비율을 잰다")
     ap.add_argument("--left", action="store_true", help="검수할 것이 얼마나 쌓였는지만 본다")
     ap.add_argument("--learn", action="store_true", help="검수를 마친 기록지로 추가 학습한다")
     ap.add_argument("--clean", action="store_true", help="답을 받은 질문 그림만 지운다")
@@ -42,6 +85,11 @@ def main():
     ap.add_argument("--port", type=int, default=8765, help="검수 화면 주소의 번호")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args()
+    if len(a.folder) > 1:
+        return several(ap, a)
+    a.folder = a.folder[0]
+    if a.sample:
+        return check_sample(a)
     desk = Desk(a.folder)
     root, inbox, check, out = desk.root, desk.inbox, desk.check, desk.out
     if a.left:
@@ -134,12 +182,7 @@ def main():
         print(f"기존 기록 {len(desk.refs)}경기" + (f" | 사진이 없는 경기 {len(lost)}: {', '.join(lost[:5])}" if lost else ""))
     wrap()
     if a.review:
-        server = review.serve(desk, a.port, not a.no_browser)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
-        server.server_close()
+        show(desk, a)
         print("\n검수를 마쳤습니다")
         wrap()
 
