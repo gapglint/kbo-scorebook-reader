@@ -8,6 +8,7 @@
 가짜 기록지 24장에서 투구수가 맞는다고 확정해 보니 48칸 중 3칸의 종류나 주루선이 틀렸다.
 """
 import csv
+from itertools import combinations
 from pathlib import Path
 
 from ..core import game, labels
@@ -73,11 +74,33 @@ def _pitchers(d):
     return pitches.by_pitcher(rows), threw, ended, pas
 
 
+def drop_changes(d, items, ref):
+    """잘못 찾은 투수 교체를 뺀다. 빼고 나면 모든 투수의 투구수가 기존 기록과 똑같아지고, 그런 방법이 하나뿐일 때만. 사람이 고른 칸은 두고. 뺀 칸들을 돌려준다."""
+    want = [ref["투수"][i].get("투구수") for i in sorted(ref["투수"])] if ref else []
+    have = [q["pitches"] for q in _pitchers(d)[0]]
+    extra = len(have) - len(want)
+    if not want or None in want or not 0 < extra <= 3 or sum(have) != sum(want):
+        return []
+    fixed = {q["key"] for q in items if q["field"] == "strip" and q["human"] is not None}
+    cells, ways = [k for k, v in d["pitches"].items() if "C" in v.split() and k not in fixed], []
+    if len(cells) > 12:
+        return []
+    for keys in combinations(cells, extra):
+        pitches_ = {k: " ".join(w for w in v.split() if w != "C") if k in keys else v for k, v in d["pitches"].items()}
+        if [q["pitches"] for q in _pitchers({**d, "pitches": pitches_})[0]] == want:
+            ways.append((keys, pitches_))
+    if len(ways) != 1:
+        return []
+    d["pitches"] = ways[0][1]
+    return list(ways[0][0])
+
+
 def check(d, items, ref, more=False):
     """항목에 기존 기록과 맞는지(ref) 적고 [(무엇, 읽은 값, 기존 기록)] 다른 곳을 돌려준다. more: 안 맞는 투수의 칸을 항목에 더한다."""
     if d.get("only"):  # 투구만 읽었으면 투구에 관한 것만 맞춘다
         ref = {"투수": {i: {k: v for k, v in r.items() if k in ("투구수", "타자", "스트라이크", "볼")} for i, r in ref["투수"].items()}, "이닝": {}}
     d = queue.apply(d, items)
+    drop_changes(d, items, ref)
     counted, threw, ended, pas = _pitchers(d)
     want, runs, wrong, good = ref["투수"], ref["이닝"], [], {}
     for q in items:

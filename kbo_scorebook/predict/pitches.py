@@ -10,11 +10,11 @@ from .text import session
 BASE_MODEL = Path(__file__).parents[1] / "models" / "pitches.onnx"
 CHANGE_MODEL = BASE_MODEL.with_name("change.onnx")
 LOW = 0.18    # 이보다 흐린 봉우리는 보지 않는다
-DOUBT = (.2, .8)  # 흑백 교체선의 확률이 이 사이면 확인하도록 표시한다
+DOUBT, COLOR_DOUBT = (.1, .8), .2  # 흑백 교체선의 확률이 이 사이면 확인하도록 표시한다. 놓치면 두 투수의 공이 합쳐지므로 아래쪽을 넓게 잡는다. 컬러는 색으로 가리니 그럴 필요가 없다
 MARGIN = 1.0  # 두 번째로 그럴듯한 판독보다 이만큼(로그 확률) 앞서지 않으면 확인하도록 표시한다
 SHIFTS = ((0, 0), (0, -4), (0, 4), (-4, 0), (4, 0))
 BLANK = .03  # 처음 읽었을 때 어떤 기호의 확률도 이보다 낮으면 빈 칸이다. 이런 칸은 여러 번 읽어도 LOW에 못 미친다
-NO_CHANGE = .05  # 교체선도 마찬가지로, 처음에 이보다 낮으면 여러 번 읽어도 DOUBT에 못 미친다
+NO_CHANGE = .025  # 교체선도 마찬가지로, 처음에 이보다 낮으면 여러 번 읽어도 DOUBT에 못 미친다
 EVENTS = ("P1", "P2", "P3", "C")  # 투구가 아닌 표시
 STRIKES, BALLS = ("S", "W", "BW"), ("B", "V")
 # 규칙에 어긋난 기록도 실제로 있으므로(볼넷인데 볼이 3개만 적힌 칸 등) 막지 않고 불리하게만 한다
@@ -224,7 +224,9 @@ def read_pitches(grid, results=None, model=None, cols=None):
     x = np.stack([inputs[k] for k in keys])
     maps = model.maps(x)
     top, mid = ChangeModel().probs(x) if CHANGE_MODEL.exists() else (np.zeros(len(x)), [(0.0, 0.0)] * len(x))
-    if not is_grey(inputs.values()):  # 붉은 펜이 있으면 교체선은 색으로 가리는 쪽이 확실하다. 검은 가로선은 주루다
+    grey = is_grey(inputs.values())
+    low = DOUBT[0] if grey else COLOR_DOUBT
+    if not grey:  # 붉은 펜이 있으면 교체선은 색으로 가리는 쪽이 확실하다. 검은 가로선은 주루다
         top = [float(red_change(v)) for v in x]
         maps, c, upper = maps.copy(), P.NAMES.index("C"), max(2, P.HEIGHT // P.STRIDE // 12) + 3
         for i, v in enumerate(x):
@@ -236,10 +238,10 @@ def read_pitches(grid, results=None, model=None, cols=None):
     for k, m, p, (q, y) in zip(keys, maps, top, mid):
         result = (results or {}).get(k)
         d = decode(peaks(m), result)
-        if max(p, q) > DOUBT[0] and (d["count"] or result):  # 교체는 타석이 있는 칸에만 적는다
+        if max(p, q) > low and (d["count"] or result):  # 교체는 타석이 있는 칸에만 적는다
             found = peaks(add_change(m, p > .5))
             d = decode(add_crossing(found, y) if q > .5 else found, result)
-            d["unsure"] = d["unsure"] or any(DOUBT[0] < v < DOUBT[1] for v in (p, q))
+            d["unsure"] = d["unsure"] or any(low < v < DOUBT[1] for v in (p, q))
         out[k] = d
     return out
 
@@ -262,7 +264,20 @@ def in_order(grid, readings, pas, model=None, read=None):
     n = len(grid.rows) if grid else max((len(r["cells"]) for _, r in readings), default=1)
     rows = [{"inning": inning[c], "column": c, "slot": r + 1, "result": results.get((c, r)), "text": text(v), **v}
             for (c, r), v in read.items() if c in inning and (v["pitches"] or results.get((c, r)))]
-    return sorted(rows, key=lambda q: (q["inning"], q["column"], (q["slot"] - due[q["column"]]) % n))
+    return _to_next(sorted(rows, key=lambda q: (q["inning"], q["column"], (q["slot"] - due[q["column"]]) % n)))
+
+
+def _to_next(rows):
+    """칸의 맨 끝에서 찾은 교체선은 다음 타자 칸의 윗선이다. 그대로 두면 다음 칸의 교체와 함께 두 번 세어 한 개도 안 던진 투수가 생긴다."""
+    for q, after in zip(rows, rows[1:]):
+        if len(q["pitches"]) > 1 and q["pitches"][-1]["kind"] == "C":
+            mark = q["pitches"][-1]
+            q["pitches"] = q["pitches"][:-1]
+            q["text"] = text(q)
+            if not after["pitches"] or after["pitches"][0]["kind"] != "C":
+                after.update(pitches=[mark, *after["pitches"]], unsure=True)
+                after["text"] = text(after)
+    return rows
 
 
 def by_pitcher(rows):

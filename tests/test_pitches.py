@@ -87,5 +87,17 @@ class PitchTest(unittest.TestCase):
         self.assertTrue(read(result="out")["unsure"])  # 타석인데 투구가 없으면 확인
 
 
+class ChangeTest(unittest.TestCase):
+    def test_change_at_the_end_belongs_to_the_next_batter(self):
+        from kbo_scorebook.predict import pitches as R
+
+        def read(*texts):
+            rows = R._to_next([{"inning": 1, "column": 0, "slot": i, "result": "out", "text": t, **R.from_text(t)} for i, t in enumerate(texts, 1)])
+            return [(q["text"], q["unsure"]) for q in rows], [(q["pitches"], q["batters"]) for q in R.by_pitcher(rows)]
+        self.assertEqual(read("S B H", "B B H C", "C S H"), ([("S B H", False), ("B B H", False), ("C S H", False)], [(6, 2), (2, 1)]))
+        self.assertEqual(read("S H", "B H C", "S H"), ([("S H", False), ("B H", False), ("C S H", True)], [(4, 2), (2, 1)]))
+        self.assertEqual(read("S C H", "B H")[1], [(1, 0), (3, 2)])
+
+
 if __name__ == "__main__":
     unittest.main()

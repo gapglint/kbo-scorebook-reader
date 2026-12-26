@@ -38,6 +38,19 @@ class CompareTest(unittest.TestCase):
         self.assertTrue(compare.check(sheet(), [], ref))
         self.assertEqual(compare.check({**sheet(), "only": "투구"}, [], ref), [])
 
+    def test_drops_a_false_change_only_when_every_count_then_matches(self):
+        def read(**ref):
+            d = {**sheet(), "pitches": {"1-1": "S S W", "1-2": "C S F W ?", "1-3": "C S B W W"}}
+            items = queue.make("가", d)
+            return compare.drop_changes(d, items, {**REF, **ref}), d["pitches"]["1-2"], d, items
+        self.assertEqual(read()[:2], (["1-2"], "S F W ?"))
+        self.assertEqual(read(투수={1: {"투구수": 5}, 2: {"투구수": 5}})[0], [])      # 어느 것을 빼도 맞지 않는다
+        self.assertEqual(read(투수={1: {"투구수": 6}, 2: {}})[0], [])                 # 투구수를 모르는 투수가 있다
+        _, _, d, items = read()
+        d["pitches"]["1-2"] = "C S F W"
+        next(q for q in items if q["field"] == "strip")["human"] = "C S F W"           # 사람이 고른 교체는 두고
+        self.assertEqual(compare.drop_changes(d, items, REF), [])
+
     def test_files(self):
         with tempfile.TemporaryDirectory() as t:
             (Path(t) / "대조").mkdir()

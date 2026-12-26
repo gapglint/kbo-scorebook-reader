@@ -39,7 +39,7 @@ class WideWave(Y.Wave):
         r = self.r
         hug = self.kind == "hug"
         # 위쪽 선이 굵은 인쇄선과 겹치면 양식을 지울 때 함께 사라진다
-        if r.random() < (.55 if hug else .95):
+        if r.random() < (.7 if hug else .95):
             self.line((left + r.normal(-.01, .02), top + r.normal(0, .012)), (r.uniform(right + .1, 1.05), top + r.normal(0, .015)))
         x = left + (r.normal(-.012, .008) if hug else r.normal(-.03, .025))
         end = x + r.normal(0, .006) if hug else x + r.normal(.015, .03)
@@ -65,7 +65,31 @@ class WideWave(Y.Wave):
 
 def _changes(p, left, right):
     """타석 도중 교체를 더 자주 보여 준다."""
+    if p.r.random() < .3:
+        return _other(p, left, right)
     return "inside" if p.r.random() < .28 else _usual(p, left, right)
+
+
+def _other(p, left, right):
+    """투수 교체가 아닌 선. 타자를 바꿀 때 칸 왼쪽에 긋는 세로선, 남은 인쇄선, 위 칸의 주루선, 빗금"""
+    r, t, b = p.r, Y.TOP, Y.BOTTOM
+    red, thick = r.random() < .6, r.uniform(.5, 1.3)
+    k = r.choice(["line", "wave", "top", "slash"], p=[.35, .35, .2, .1])
+    x = left + r.normal(0, .015)
+    # 한 칸만 긋기도 하고 위아래 칸까지 이어 긋기도 한다. 위쪽 가로선이 없는 것이 투수 교체와 다르다
+    a, z = (0 if r.random() < .6 else t + r.normal(0, .015)), (1 if r.random() < .6 else b + r.normal(0, .02))
+    if k == "line":
+        p.stroke(np.array([(x, a), (x + r.normal(0, .008), z)]), wob=.003, thick=thick, red=red)
+    elif k == "wave":
+        w = WideWave(p)
+        w.red = red
+        w.line((x, a), (x + r.normal(0, .008), z))
+    elif k == "top":
+        p.stroke(np.array([(left - r.uniform(0, .12), t + r.normal(0, .015)), (right + r.uniform(0, .3), t + r.normal(0, .02))]), wob=.004, thick=thick, red=False)
+    else:
+        for d in (0, .03):
+            p.stroke(np.array([(left + d - .02, t + .08), (right + d + .03, t - .05)]), wob=.004, thick=thick, red=red)
+    return None
 
 
 _usual = Y._changes
