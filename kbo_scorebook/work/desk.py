@@ -54,12 +54,12 @@ class Desk:
         self.others, own = [], {}
         for p in sorted(self.root.resolve().parent.glob("*/확인/규칙.json")):
             v = queue.load(p)
-            if v["모델"] != self.model:
+            if v["모델"] != self.model or "경기별" not in v or p.parts[-3] == "연습":  # 연습용은 그린 글씨다
                 continue
             if p == mine.resolve():
-                own = v["센 것"]
+                own = v["경기별"]
             else:
-                self.others.append(v["센 것"])
+                self.others.append(v["경기별"])
         self.table = trust.add([own, *self.others])
 
     def learn(self, games):
@@ -67,12 +67,20 @@ class Desk:
         picked = {q["id"]: q["human"] for q in queue.load(self.sampled) if q["human"] is not None} if self.sampled.exists() else {}
         own = trust.count({g: items for g, (_, items) in games.items()}, picked)
         path = self.check / "규칙.json"
-        if own and (not path.exists() or queue.load(path) != {"모델": self.model, "센 것": own}):
-            queue.save(path, {"모델": self.model, "센 것": own})
+        if own and (not path.exists() or queue.load(path) != {"모델": self.model, "경기별": own}):
+            queue.save(path, {"모델": self.model, "경기별": own})
         self.table = trust.add([own, *self.others])
         for _, items in games.values():
             trust.mark(items, self.table if self.rules else {})
         return games
+
+    def stale(self):
+        """결과를 쓴 뒤에 다른 폴더의 검수로 확인된 종류가 달라졌는지"""
+        path = self.check / "쓴규칙.json"
+        return (queue.load(path) if path.exists() else {}) != self.proven()
+
+    def proven(self):
+        return trust.proven(self.table) if self.rules else {}
 
     def fixed(self):
         """{경기: 표본 확인에서 고친 칸들}"""

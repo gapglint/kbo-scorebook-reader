@@ -1,7 +1,12 @@
+import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from kbo_scorebook import predict
 from kbo_scorebook.core import labels
 from kbo_scorebook.work import queue, sample, trust
 from kbo_scorebook.work.desk import Desk
@@ -18,6 +23,7 @@ def folder(root, games=40, each=5):
     """경기마다 AI가 가운데를 B로 읽은 칸이 each개"""
     root = Path(root)
     Desk(root)
+    queue.save(root / "확인" / "모델.json", predict.mark())
     for i in range(games):
         g = f"경기{i:02d}"
         (root / "넣기" / f"{g}.jpg").write_bytes(b"")
@@ -81,6 +87,53 @@ class TrustTest(unittest.TestCase):
             self.assertEqual(sum(Desk(second).waiting().values()), 0)
             queue.save(second / "확인" / "모델.json", "다른 모델")
             self.assertEqual(sum(Desk(second).waiting().values()), 15)
+
+    def test_counts_the_same_photo_once(self):
+        with tempfile.TemporaryDirectory() as t:
+            first = Desk(folder(Path(t) / "시험"))
+            answer(first, 70)
+            first.games()
+            shutil.copytree(first.root, Path(t) / "묶음001")
+            self.assertEqual(sum(Desk(Path(t) / "묶음001").waiting().values()), 130)
+            shutil.copytree(first.root, Path(t) / "묶음002")
+            self.assertEqual(sum(Desk(Path(t) / "묶음002").waiting().values()), 130)
+
+    def test_counts_each_ai_apart_and_not_the_practice(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = folder(Path(t) / "하나")
+            for p in (root / "확인").glob("*/항목.json"):
+                queue.save(p, [{**q, "by": "codex" if q["key"] == "1-1" else "claude"} for q in queue.load(p)])
+            desk = Desk(root)
+            for g, (_, items) in desk.games().items():
+                for q in items[1:]:
+                    desk.choose(g, q["id"], "S B H")
+            self.assertEqual(sum(desk.waiting().values()), 40)
+            practice = Desk(folder(Path(t) / "연습"))
+            answer(practice, 200)
+            practice.games()
+            self.assertEqual(sum(Desk(folder(Path(t) / "셋", 3)).waiting().values()), 15)
+
+    def test_knows_when_results_are_old(self):
+        with tempfile.TemporaryDirectory() as t:
+            first = folder(Path(t) / "묶음001", 3)
+            self.assertFalse(Desk(first).stale())
+            second = Desk(folder(Path(t) / "묶음002"))
+            answer(second, 200)
+            second.games()
+            self.assertTrue(Desk(first).stale())
+            self.assertFalse(Desk(first, rules=False).stale())
+
+    def test_rewrites_the_first_folder_when_a_later_one_proves_a_rule(self):
+        with tempfile.TemporaryDirectory() as t:
+            first, second = Desk(folder(Path(t) / "묶음001", 3)), folder(Path(t) / "묶음002")
+            for g in first.games():
+                first.settle(g)
+            answer(Desk(second), 200)
+            Desk(second).games()
+            run = [sys.executable, "-m", "kbo_scorebook.work", "--pitches", "--review", "--no-browser", str(first.root), str(second)]
+            r = subprocess.run(run, capture_output=True, text=True, encoding="utf-8", env=os.environ | {"PYTHONUTF8": "1"}, timeout=120)
+            self.assertIn("결과 다시 쓰기", r.stdout, r.stderr)
+            self.assertIn("검수로 확인된 규칙 15", r.stdout)
 
     def test_shows_a_spread_first(self):
         items = [cell(f"경기{i}", "1-1", "S B H") for i in range(400)]

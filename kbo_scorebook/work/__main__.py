@@ -40,7 +40,6 @@ def several(ap, a, typed):
         a.folder = [f for f in a.folder if (d := Desk(f, not a.no_rules)).waiting() or any(not (d.check / p.stem / "항목.json").exists() for p in d.photos())]
         if not a.folder:
             print("검수할 것이 없습니다")
-            return
     first = [["--read-first"]] if a.ai and a.per_hour else []  # AI가 천천히 가도 읽기는 기다리지 않는다
     for more in [*first, []]:
         for n, folder in enumerate(a.folder, 1):
@@ -49,7 +48,13 @@ def several(ap, a, typed):
                 bad.append(folder)
     if a.left or a.clean:
         return
-    place = Path(a.folder[0]).resolve().parent / "모은결과"
+    keep = [*(["--pitches"] if a.pitches else []), *(["--no-rules"] if a.no_rules else []), *(["--roster", a.roster] if a.roster else []), *(["--models", a.models] if a.models else [])]
+    for f in everything:  # 뒤 폴더의 검수로 확인된 규칙을 앞 폴더의 결과에도 쓴다
+        if f not in bad and Desk(f, not a.no_rules).stale():
+            print(f"\n=== 결과 다시 쓰기 {f}", flush=True)
+            if subprocess.run([sys.executable, "-m", "kbo_scorebook.work", *keep, f]).returncode:
+                bad.append(f)
+    place = Path(everything[0]).resolve().parent / "모은결과"
     result.gather(everything, place)
     print(f"\n모든 폴더의 요약과 투수별 투구수: {place}")
     if bad:
@@ -74,9 +79,11 @@ def check_sample(a):
         raise SystemExit("확정된 투구 칸이 없습니다. 기록지를 먼저 읽으세요")
     if any(q["human"] is None for q in desk.rows):
         show(desk, a)
-    plain = Desk(a.folder)
-    for g in plain.fixed():
+    plain = Desk(a.folder, not a.no_rules)
+    games = plain.games()
+    for g in games if plain.stale() else plain.fixed():  # 표본에서 규칙이 틀린 것으로 드러나면 모두 다시 쓴다
         plain.settle(g)
+    queue.save(plain.check / "쓴규칙.json", plain.proven())
     text = sample.report(desk.rows)
     (desk.out / "표본정확도.txt").write_text(text, encoding="utf-8")
     print("\n" + text + f"\n{desk.out / '표본정확도.txt'}")
@@ -166,9 +173,10 @@ def main():
     awake.keep()
     mine, noted = predict.mark(), check / "모델.json"
     before = queue.load(noted) if noted.exists() else mine
-    if before != mine and any((check / p.stem / "항목.json").exists() for p in photos):
+    if before != mine and any(not (check / p.stem / "항목.json").exists() for p in photos) and any((check / p.stem / "항목.json").exists() for p in photos):
         print("주의: 이 폴더의 앞 사진들은 다른 모델로 읽었습니다. 새 사진만 지금 모델로 읽습니다. 모두 새 모델로 읽으려면 사진을 새 폴더에 넣으세요")
-    queue.save(noted, mine)
+    if not noted.exists() or any(not (check / p.stem / "항목.json").exists() for p in photos):  # 읽을 것이 없으면 앞 모델의 표시를 둔다
+        queue.save(noted, mine)
     desk.near()
     asks = check / "AI"
     asks.mkdir(parents=True, exist_ok=True)
@@ -220,6 +228,7 @@ def main():
     def wrap():
         """모든 경기의 결과를 새로 쓰고 요약한다."""
         lines = [desk.settle(g) for g in desk.games()]
+        queue.save(check / "쓴규칙.json", desk.proven())
         result.summary(out, lines + failed)
         for q in lines if len(lines) <= MANY else ():  # 많으면 요약 파일로 본다
             print(f"{q[0]}: 투구 {q[3]} (투수별 {q[4]}) | 남은 항목 {q[7]}" + (f" | {q[8]}" if q[8] else ""))

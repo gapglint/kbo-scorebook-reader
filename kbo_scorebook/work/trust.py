@@ -48,9 +48,9 @@ def sort(q):
     """이 칸의 종류. 모델과 AI의 답이 다 있고 서로 다를 때만. 아니면 None"""
     if q["ai"] is None or q["ai"] == q["model"]:
         return None
-    key = q["id"], q["model"], q["ai"], q.get("result"), len(q.get("seen") or ())
+    key = q.get("by"), q["id"], q["model"], q["ai"], q.get("result"), len(q.get("seen") or ())
     if key not in _known:
-        _known[key] = _sort(q)
+        _known[key] = (f"[{q['by']}] " if q.get("by") else "") + _sort(q)  # AI마다 잘 읽는 것이 다르니 따로 센다
     return _known[key]
 
 
@@ -79,28 +79,30 @@ def _sort(q):
 
 
 def count(games, sampled=None):
-    """{종류: [사람이 본 칸, AI가 맞은 칸, 모델이 맞은 칸, 경기 수]}. games: {경기: 항목들}. sampled: 표본에서 사람이 고른 값"""
-    out, where = {}, {}
+    """{경기: {종류: [사람이 본 칸, AI가 맞은 칸, 모델이 맞은 칸]}}. games: {경기: 항목들}. sampled: 표본에서 사람이 고른 값"""
+    out = {}
     for g, items in games.items():
         for q in items:
             right = (sampled or {}).get(q["id"], q["human"])
             kind = sort(q) if right not in (None, "?") else None
             if kind:
-                n = out.setdefault(kind, [0, 0, 0, 0])
+                n = out.setdefault(g, {}).setdefault(kind, [0, 0, 0])
                 n[0] += 1
                 n[1] += q["ai"] == right
                 n[2] += q["model"] == right
-                where.setdefault(kind, set()).add(g)
-    for kind, games_ in where.items():
-        out[kind][3] = len(games_)
     return out
 
 
-def add(tables):
-    out = {}
-    for t in tables:
-        for kind, n in t.items():
-            out[kind] = [a + b for a, b in zip(out.get(kind, (0, 0, 0, 0)), n)]
+def add(folders):
+    """폴더마다 센 것을 모아 {종류: [본 칸, AI, 모델, 경기 수]}. 같은 이름의 경기는 같은 사진으로 보고 많이 센 쪽 하나만 넣는다."""
+    best, out = {}, {}
+    for games in folders:
+        for g, kinds in games.items():
+            if g not in best or sum(n[0] for n in kinds.values()) > sum(n[0] for n in best[g].values()):
+                best[g] = kinds
+    for kinds in best.values():
+        for kind, n in kinds.items():
+            out[kind] = [a + b for a, b in zip(out.get(kind, (0, 0, 0, 0)), (*n, 1))]
     return out
 
 
@@ -111,9 +113,14 @@ def winner(n):
     return next((who for who, right in (("ai", n[1]), ("model", n[2])) if interval(n[0] - right, n[0])[1] <= WRONG), None)
 
 
+def proven(table):
+    """{확인된 종류: 믿을 쪽}"""
+    return {k: who for k, n in table.items() if (who := winner(n))}
+
+
 def mark(items, table):
     """확인된 종류의 칸에 정한 값(rule)을 적는다. 사람이 본 칸에도 적지만 사람의 값이 우선한다."""
-    good = {k: who for k, n in table.items() if (who := winner(n))}
+    good = proven(table)
     for q in items:
         q.pop("rule", None)
         who = good.get(sort(q)) if good else None

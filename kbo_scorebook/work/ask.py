@@ -75,6 +75,15 @@ def answers(folder):
     return out
 
 
+def _by(folder):
+    """{번호: 답한 AI}. 부른 답 파일의 끝에 적혀 있다. 켜 둔 AI가 직접 쓴 답에는 없다"""
+    out = {}
+    for p in sorted(Path(folder).glob("답*.txt")):
+        last = p.read_text(encoding="utf-8-sig").rstrip().rpartition("\n")[2]
+        out.update(dict.fromkeys(_read(p), last[5:] if last.startswith("# AI ") else None))
+    return out
+
+
 def _read(path):
     found = (re.match(r"\s*#?(\d+)(?:\s*[:.)]\s*|\s+|$)(.*)", line) for line in path.read_text(encoding="utf-8-sig").splitlines())
     return {int(m[1]): m[2].strip() for m in found if m}
@@ -183,6 +192,7 @@ class Crew:
 
     def __init__(self, cli, at_once=3, timeout=600, per_hour=None):
         self.parts, self.old, self.timeout = _split(CLI.get(cli, cli)), _split(OLD.get(cli, "")), timeout
+        self.name = Path(self.parts[0]).stem
         self.program = _find(self.parts[0])
         if self.program is None:
             raise SystemExit(f"AI CLI를 찾을 수 없습니다: {self.parts[0]}. 설치하고 로그인했는지 확인하세요")
@@ -246,7 +256,7 @@ class Crew:
             return self._ask(image, kind, numbers)
         said = _result(r.stdout) if attach else r.stdout
         part = image.with_name(f"받는중{image.stem[2:]}.txt")  # 다른 묶음이 쓰다 만 답을 읽지 않게 다 쓴 뒤에 이름을 바꾼다
-        part.write_text(said, encoding="utf-8")
+        part.write_text(f"{said.rstrip()}\n# AI {self.name}\n", encoding="utf-8")
         got = len(set(numbers) & set(_read(part)))
         if r.returncode or not got:
             part.unlink()
@@ -265,6 +275,7 @@ def run(batches, cli, at_once=3, timeout=600):
 def collect(folder, games):
     """답을 항목에 넣는다. 형식에 맞지 않는 답은 '?'가 되어 사람에게 간다."""
     index, done = {q["id"]: q for _, items in games.values() for q in items}, answers(folder)
+    by = _by(folder)
     for _, b in _batches(folder):
         for n, ids in b["asked"].items():
             if int(n) not in done:
@@ -274,3 +285,4 @@ def collect(folder, games):
             for i, v in zip(ids, values):
                 if i in index:
                     index[i]["ai"] = queue.clean(index[i]["field"], v)
+                    index[i]["by"] = by[int(n)]

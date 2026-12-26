@@ -25,6 +25,7 @@ class AskTest(unittest.TestCase):
                 p.write_bytes(b"x")
             self.assertEqual(ask.run([(p, "투구", [1]) for p in images], "claude", 1), [])
             self.assertEqual(ask.answers(t), {1: "S B H"})
+            self.assertEqual(ask._by(t), {1: "claude"})
         self.assertEqual(["--tools=" in a for a in seen], [True, False, False])  # 한 번 알고 나면 바로 예전 방식으로
 
     def test_rests_at_limit_and_continues(self):
