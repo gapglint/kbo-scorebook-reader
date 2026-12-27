@@ -25,7 +25,7 @@ def sheets(label_dir, image_dir):
 
 
 def align(found, words):
-    """찾은 기호들과 사람이 적은 순서를 맞춘다. [(적은 기호, 찾은 기호)] 또는 하나라도 못 찾았으면 None"""
+    """찾은 기호들과 사람이 적은 순서를 맞춘다. 적은 기호는 S/W처럼 여럿일 수 있다. [(적은 기호, 찾은 기호)] 또는 하나라도 못 찾았으면 None"""
     n, m = len(found), len(words)
     best = np.full((n + 1, m + 1), -np.inf)
     best[0, 0], took = 0, np.zeros((n + 1, m + 1), bool)
@@ -34,7 +34,7 @@ def align(found, words):
         for j in range(m + 1):
             best[i, j] = best[i - 1, j] + np.log(max(.02, 1 - kinds.max()))
             if j:
-                v = best[i - 1, j - 1] + np.log(kinds[P.NAMES.index(words[j - 1].rstrip("-"))] + .02)
+                v = best[i - 1, j - 1] + np.log(max(kinds[P.NAMES.index(w)] for w in words[j - 1].rstrip("-").split("/")) + .02)
                 if v > best[i, j]:
                     best[i, j], took[i, j] = v, True
     if not np.isfinite(best[n, m]):

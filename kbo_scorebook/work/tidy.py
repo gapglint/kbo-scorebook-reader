@@ -9,7 +9,7 @@ from .. import predict, score
 from ..core import grid, labels
 from . import ask, queue
 
-NAMES = [n + end for n in ("base", "base2", "pitches", "change", "text") for end in (".onnx", ".npz", ".json")]
+NAMES = [n + end for n in ("base", "base2", "pitches", "pitches2", "change", "text") for end in (".onnx", ".npz", ".json")]
 SCORE = "점수표.txt"
 
 

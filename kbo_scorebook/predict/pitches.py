@@ -22,9 +22,16 @@ STRIKES, BALLS = ("S", "W", "BW"), ("B", "V")
 BREAK = np.log(.04)
 
 
+def files():
+    second = Path(BASE_MODEL).with_name("pitches2.onnx")
+    return [BASE_MODEL, *([second] if second.exists() else [])]
+
+
 class PitchModel:
+    """path: 모델 파일. 쉼표로 둘을 적으면 확률을 평균 낸다. 적지 않으면 기본 모델(짝 pitches2.onnx가 옆에 있으면 함께)"""
+
     def __init__(self, path=None):
-        self.session = session(path or BASE_MODEL)
+        self.sessions = [session(p) for p in (str(path).split(",") if path else files())]
 
     def maps(self, inputs):
         """조금씩 밀어 여러 번 읽고 평균 낸다. 첫 번에 기호가 전혀 안 보이면 한 번으로 끝낸다."""
@@ -38,8 +45,9 @@ class PitchModel:
     def _sum(self, x, shifts):
         out = 0
         for dy, dx in shifts:
-            z = self.session.run(None, {"strips": np.roll(x, (dy, dx), (2, 3)).astype(np.float32) / 255})[0]
-            out = out + np.roll(1 / (1 + np.exp(-z)), (-dy // P.STRIDE, -dx // P.STRIDE), (2, 3))
+            moved = {"strips": np.roll(x, (dy, dx), (2, 3)).astype(np.float32) / 255}
+            p = sum(1 / (1 + np.exp(-s.run(None, moved)[0])) for s in self.sessions) / len(self.sessions)
+            out = out + np.roll(p, (-dy // P.STRIDE, -dx // P.STRIDE), (2, 3))
         return out
 
 

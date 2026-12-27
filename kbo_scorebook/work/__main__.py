@@ -7,6 +7,7 @@
   python -m kbo_scorebook.work --review             남은 칸을 사람이 화면에서 고른다
   python -m kbo_scorebook.work --sample 200         확정된 칸을 무작위로 뽑아 사람이 확인하고 실제로 틀린 비율을 잰다
   python -m kbo_scorebook.work --truth 정답.csv      정답을 아는 경기가 있으면 사람 대신 그것으로 채점하고 규칙을 확인한다
+  python -m kbo_scorebook.work --teach 학습정답.csv --exam 채점폴더 --truth 채점정답.csv 학습폴더   기록이 있는 경기로 투구 모델을 더 가르친다
   python -m kbo_scorebook.work --left               검수할 것이 얼마나 쌓였는지 본다. 검수 화면을 켜지 않아도 쌓인다
   python -m kbo_scorebook.work --learn              고친 기록지로 추가 학습하고 나아졌으면 새 모델로 바꾼다
   python -m kbo_scorebook.work --clean              AI의 답을 받은 질문 그림을 지운다
@@ -32,7 +33,7 @@ TOGETHER = 20, 100  # 사진을 이만큼(전체의 8분의 1, 이 범위 안에
 
 def several(ap, a, typed):
     """폴더를 하나씩 끝까지 돌린다. 한 폴더가 CPU를 모두 쓰므로 동시에 돌리지 않는다."""
-    if a.sample or a.ask_only or a.learn or a.export or a.truth:
+    if a.sample or a.ask_only or a.learn or a.export or a.truth or a.teach:
         ap.error("이 일은 폴더 하나씩 하세요")
     rest, bad = [x for x in sys.argv[1:] if x not in typed], []
     awake.keep()
@@ -113,6 +114,8 @@ def main():
     ap.add_argument("--second", metavar="AI", help="모델과 다르게 읽은 투구 칸을 크게 한 번 더 물을 AI(기본: 다시 묻지 않음). 다시 물은 답은 정답이나 검수로 확인된 종류에만 쓴다. 예: --ai claude --second codex")
     ap.add_argument("--once", action="store_true", help=argparse.SUPPRESS)  # 전에 쓰던 선택 항목. 지금은 기본이다
     ap.add_argument("--truth", metavar="정답.csv", help="정답을 아는 경기로 채점하고, 모델과 AI가 다를 때 누가 맞는지 사람 대신 센다. 열: 경기, 칸, 투구")
+    ap.add_argument("--teach", metavar="학습정답.csv", help="투구 기록이 있는 경기로 투구 모델을 더 가르친다. --exam과 --truth로 채점할 폴더와 정답을 함께 준다")
+    ap.add_argument("--exam", metavar="채점폴더", help="--teach에서 학습에 쓰지 않고 채점만 할 폴더")
     ap.add_argument("--agents", type=int, help="--ai로 동시에 부를 AI 수(기본: CPU 수의 3분의 1, 적어도 3). 많을수록 빠르고 사용 한도에 빨리 닿는다")
     ap.add_argument("--per-hour", type=int, help="AI를 한 시간에 이만큼만 부른다. 사진부터 모두 읽고, 사용 한도에 닿으면 쉬었다가 스스로 잇는다")
     ap.add_argument("--read-first", action="store_true", help="사진만 읽고 AI에 물을 칸을 잘라 둔다. 나중에 --ai로 다시 돌린다")
@@ -129,7 +132,7 @@ def main():
     ap.add_argument("--learn", action="store_true", help="검수를 마친 기록지로 추가 학습한다")
     ap.add_argument("--clean", action="store_true", help="답을 받은 질문 그림만 지운다")
     ap.add_argument("--export", action="store_true", help="학습된 모델과 점수표만 압축한다")
-    ap.add_argument("--quick", action="store_true", help="--learn이 끝까지 도는지만 본다")
+    ap.add_argument("--quick", action="store_true", help="--learn이나 --teach가 끝까지 도는지만 본다")
     ap.add_argument("--roster", help="선수 명단(기본: 작업폴더/명단.txt)")
     ap.add_argument("--models", help="추가 학습한 모델 폴더(기본: 작업폴더/모델)")
     ap.add_argument("--jobs", type=int, help="동시에 읽을 사진 수(기본: CPU 수, 메모리가 적으면 그보다 적게)")
@@ -146,6 +149,14 @@ def main():
     a.folder = [x for f in a.folder for x in (sorted(p for p in glob.glob(f) if Path(p).is_dir()) if "*" in f else [f])]  # 윈도우는 *를 풀어 주지 않는다
     if not a.folder:
         raise SystemExit("맞는 폴더가 없습니다")
+    if a.teach:
+        if not (a.exam and a.truth):
+            ap.error("--teach 학습정답.csv --exam 채점폴더 --truth 채점정답.csv 학습폴더 처럼 쓰세요")
+        awake.keep()
+        learn.tools()
+        from ..train import teach
+        teach.run(a.folder, a.teach, a.exam, a.truth, a.jobs or read.at_once(), a.quick)
+        return
     if len(a.folder) > 1:
         return several(ap, a, typed)
     a.folder = a.folder[0]

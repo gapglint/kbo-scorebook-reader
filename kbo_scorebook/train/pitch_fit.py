@@ -46,12 +46,14 @@ def main():
     ap.add_argument("--base", help="이어서 학습할 모델(확장자 없는 경로)")
     ap.add_argument("--labels", help="검수한 라벨 폴더. --images와 함께 주면 실제 칸을 섞어 학습한다")
     ap.add_argument("--images")
+    ap.add_argument("--picked", help="teach.py가 고른 실제 칸의 폴더. 라벨 대신 쓴다")
     ap.add_argument("--cells", type=int, default=160000)
     ap.add_argument("--share", type=float, default=real.SHARE, help="한 묶음에서 실제 칸의 비율")
     ap.add_argument("--rare", default="", help="더 자주 보여 줄 드문 기호. 예: BW,BF")
     ap.add_argument("--lr", type=float, default=3e-3)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--threads", type=int, default=3)
     a = ap.parse_args()
     rare = [R.P.NAMES.index(k) for k in a.rare.split(",") if k]
     cells, rng = [], np.random.default_rng(a.seed)
@@ -59,12 +61,17 @@ def main():
         cells = real.strips(a.labels, a.images)
         few = sum(any(m[0] in rare for m in q[1]) for q in cells)
         print(f"실제 칸 {len(cells)}개를 섞습니다" + (f"({a.rare}가 든 칸 {few}개)" if rare else ""), flush=True)
+    if a.picked:
+        from . import teach
+        cells = teach.Picked(a.picked)
+        print(f"실제 칸 {len(cells)}개를 섞습니다(어려운 칸 {len(cells.hard)}개를 절반)", flush=True)
     torch.manual_seed(a.seed)
-    torch.set_num_threads(3)
+    torch.set_num_threads(a.threads)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
     net, total, t0, losses = pitch_net.PitchNet(), a.cells // BATCH, time.time(), []
     if a.base:
         N.load_weights(net, a.base + ".npz")
-    net.to(memory_format=torch.channels_last)
+    net.to(device, memory_format=torch.channels_last)
     opt = torch.optim.AdamW(net.parameters(), a.lr, weight_decay=.01)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=total, pct_start=.1)
     ema = AveragedModel(net, multi_avg_fn=N.average, use_buffers=True)
@@ -75,10 +82,12 @@ def main():
                 queue.append(ex.submit(_batch, (a.seed, sent)))
                 sent += 1
             x, h, m = queue.pop(0).result()
-            if cells:
+            if a.picked:
+                cells.mix(x, h, m, rng, a.share)
+            elif cells:
                 real.mix_pitches(x, h, m, cells, rng, a.share, rare)
-            x = torch.from_numpy(x).float().div_(255).mul_(float(np.random.uniform(.8, 1.1))).clamp_(0, 1)
-            loss = net.loss(x.to(memory_format=torch.channels_last), torch.from_numpy(h).float(), torch.from_numpy(m).float())
+            x = torch.from_numpy(x).to(device).float().div_(255).mul_(float(np.random.uniform(.8, 1.1))).clamp_(0, 1)
+            loss = net.loss(x.to(memory_format=torch.channels_last), torch.from_numpy(h).to(device).float(), torch.from_numpy(m).to(device).float())
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
@@ -89,8 +98,8 @@ def main():
                 print(f"{step}/{total} loss {np.mean(losses[-100:]):.3f} {time.time() - t0:.0f}s", flush=True)
             if step % 300 == 0 or step == total:
                 N.save_weights(ema.module, a.out + ".npz")
-                pitch_net.export_onnx(ema.module, a.out + ".onnx")
-                ema.module.train()
+                pitch_net.export_onnx(ema.module.to("cpu"), a.out + ".onnx")
+                ema.module.to(device).train()
     acc = check(a.out + ".onnx", (a.seed, 10**6))
     print("합성 검증:", acc)
     with open(a.out + ".json", "w", encoding="utf-8") as f:

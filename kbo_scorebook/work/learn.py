@@ -36,14 +36,19 @@ def better(old, new):
             and miss(new, *every) + extra(new) < miss(old, *every) + extra(old))
 
 
-def prepare(fonts):
-    """학습에만 필요한 것을 받는다. 글꼴을 못 받으면 글자 모델만 건너뛴다."""
+def tools():
+    """학습에만 필요한 것을 받는다."""
     if any(importlib.util.find_spec(m) is None for m in ("torch", "onnx", "PIL")):
         print("학습 도구를 설치합니다(처음 한 번, 몇 분)", flush=True)
         pip = [sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check"]
         # 리눅스는 그냥 받으면 그래픽카드용 몇 GB가 딸려 온다
         subprocess.run([*pip, "torch", *(["--index-url", "https://download.pytorch.org/whl/cpu"] if sys.platform == "linux" else [])], check=True)
         subprocess.run([*pip, "-r", str(Path(__file__).parents[2] / "requirements-train.txt")], check=True)
+
+
+def prepare(fonts):
+    """글꼴까지 받는다. 못 받으면 글자 모델만 건너뛴다."""
+    tools()
     return subprocess.run([sys.executable, "-m", "kbo_scorebook.train.fonts", str(fonts)]).returncode == 0
 
 
