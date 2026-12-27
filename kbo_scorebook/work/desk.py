@@ -65,7 +65,8 @@ class Desk:
     def learn(self, games):
         """사람이 고른 답으로 종류마다 다시 세고, 확인된 종류를 항목에 적는다."""
         picked = {q["id"]: q["human"] for q in queue.load(self.sampled) if q["human"] is not None} if self.sampled.exists() else {}
-        own = trust.count({g: items for g, (_, items) in games.items()}, picked)
+        known = self.check / "정답.json"
+        own = trust.count({g: items for g, (_, items) in games.items()}, picked, queue.load(known) if known.exists() else None)
         path = self.check / "규칙.json"
         if own and (not path.exists() or queue.load(path) != {"모델": self.model, "경기별": own}):
             queue.save(path, {"모델": self.model, "경기별": own})

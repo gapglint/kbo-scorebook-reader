@@ -11,8 +11,13 @@ from . import queue
 from .desk import Desk
 from .trust import interval
 
-NO_MARK, AGREED = "확인 표시 없음", "AI와 일치"
+NO_MARK, AGREED, SECOND = "확인 표시 없음", "AI와 일치", "다시 물어 AI와 일치"
 HOW = {"모델과 AI 일치": AGREED, queue.RULE: "규칙으로 확정"}
+
+
+def how(q, who):
+    """확정된 까닭. 확인 표시가 없던 칸은 q가 None이다"""
+    return SECOND if q and who == "모델과 AI 일치" and "first" in q else HOW.get(who, NO_MARK)
 
 
 class Sample(Desk):
@@ -36,7 +41,7 @@ class Sample(Desk):
                 q = items.get(key)
                 value, who = queue.settled(q) if q else (v, None)
                 if q is None and "?" not in v.split() or who in HOW:
-                    q = queue.item(game, "투구", key, "strip", value) | {"game": game, "how": HOW.get(who, NO_MARK)}
+                    q = queue.item(game, "투구", key, "strip", value) | {"game": game, "how": how(q, who)}
                     if q["id"] not in have and q["model"]:
                         pool.append(q)
         more = min(max(0, size - len(self.rows)), len(pool))
@@ -79,7 +84,7 @@ def report(rows):
     seen = [q for q in rows if q["human"] is not None]
     known = [q for q in seen if q["human"] != queue.UNKNOWN]
     out = [f"뽑은 칸 {len(rows)}개 가운데 {len(seen)}개 확인(사람도 못 읽음 {len(seen) - len(known)}개)"]
-    for name in (NO_MARK, *HOW.values()):
+    for name in (NO_MARK, AGREED, SECOND, *list(HOW.values())[1:]):
         part = [q for q in known if q["how"] == name]
         if part:
             bad = sum(q["human"] != q["model"] for q in part)

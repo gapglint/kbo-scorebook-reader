@@ -6,6 +6,7 @@
   python -m kbo_scorebook.work --ai claude --agents 8   많이 읽을 때. 읽는 동안 AI 8개가 바로 뒤따라 확인한다
   python -m kbo_scorebook.work --review             남은 칸을 사람이 화면에서 고른다
   python -m kbo_scorebook.work --sample 200         확정된 칸을 무작위로 뽑아 사람이 확인하고 실제로 틀린 비율을 잰다
+  python -m kbo_scorebook.work --truth 정답.csv      정답을 아는 경기가 있으면 사람 대신 그것으로 채점하고 규칙을 확인한다
   python -m kbo_scorebook.work --left               검수할 것이 얼마나 쌓였는지 본다. 검수 화면을 켜지 않아도 쌓인다
   python -m kbo_scorebook.work --learn              고친 기록지로 추가 학습하고 나아졌으면 새 모델로 바꾼다
   python -m kbo_scorebook.work --clean              AI의 답을 받은 질문 그림을 지운다
@@ -22,7 +23,7 @@ from pathlib import Path
 from .. import predict
 from ..__main__ import roster
 from ..train.label import IMAGES
-from . import ask, awake, compare, learn, queue, read, result, review, sample, split, tidy, trust
+from . import ask, awake, compare, learn, queue, read, result, review, sample, split, tidy, trust, truth
 from .desk import Desk
 
 MANY = 30
@@ -31,7 +32,7 @@ TOGETHER = 20, 100  # 사진을 이만큼(전체의 8분의 1, 이 범위 안에
 
 def several(ap, a, typed):
     """폴더를 하나씩 끝까지 돌린다. 한 폴더가 CPU를 모두 쓰므로 동시에 돌리지 않는다."""
-    if a.sample or a.ask_only or a.learn or a.export:
+    if a.sample or a.ask_only or a.learn or a.export or a.truth:
         ap.error("이 일은 폴더 하나씩 하세요")
     rest, bad = [x for x in sys.argv[1:] if x not in typed], []
     awake.keep()
@@ -89,10 +90,29 @@ def check_sample(a):
     print("\n" + text + f"\n{desk.out / '표본정확도.txt'}")
 
 
+def check_truth(a):
+    desk = Desk(a.folder, not a.no_rules)
+    known = truth.load(a.truth)
+    queue.save(desk.check / "정답.json", known)
+    desk = Desk(a.folder, not a.no_rules)
+    games = desk.games()
+    if not any(g in known["칸"] for g in games):
+        raise SystemExit("정답 파일의 경기 이름과 같은 이름의 읽은 사진이 없습니다. 경기는 사진 파일 이름(확장자 제외)입니다")
+    for g in games:
+        desk.settle(g)
+    queue.save(desk.check / "쓴규칙.json", desk.proven())
+    text = truth.report(desk, games, known)
+    (desk.out / "정답채점.txt").write_text(text, encoding="utf-8")
+    print("\n" + text + f"\n{desk.out / '정답채점.txt'}")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="kbo_scorebook.work", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", nargs="*", default=["작업"], help="작업 폴더. 여럿이면 차례로 돌린다")
     ap.add_argument("--ai", help="claude, codex, gemini 또는 질문을 표준 입력으로 받는 명령. {image}는 그림 경로로 바뀐다")
+    ap.add_argument("--second", metavar="AI", help="모델과 다르게 읽은 투구 칸을 다시 물을 AI(기본: --ai와 같은 것). 예: --ai claude --second codex")
+    ap.add_argument("--once", action="store_true", help="다르게 읽은 칸을 다시 묻지 않는다. 토큰이 적게 들고 사람이 볼 칸은 늘어난다")
+    ap.add_argument("--truth", metavar="정답.csv", help="정답을 아는 경기로 채점하고, 모델과 AI가 다를 때 누가 맞는지 사람 대신 센다. 열: 경기, 칸, 투구")
     ap.add_argument("--agents", type=int, help="--ai로 동시에 부를 AI 수(기본: CPU 수의 3분의 1, 적어도 3). 많을수록 빠르고 사용 한도에 빨리 닿는다")
     ap.add_argument("--per-hour", type=int, help="AI를 한 시간에 이만큼만 부른다. 사진부터 모두 읽고, 사용 한도에 닿으면 쉬었다가 스스로 잇는다")
     ap.add_argument("--read-first", action="store_true", help="사진만 읽고 AI에 물을 칸을 잘라 둔다. 나중에 --ai로 다시 돌린다")
@@ -131,6 +151,8 @@ def main():
     a.folder = a.folder[0]
     if a.sample:
         return check_sample(a)
+    if a.truth:
+        return check_truth(a)
     desk = Desk(a.folder, not a.no_rules)
     root, inbox, check, out = desk.root, desk.inbox, desk.check, desk.out
     if a.left:
@@ -205,25 +227,40 @@ def main():
     def collect():
         ask.collect(asks, games)
         compare.refresh(desk, games, desk.refs)
+        desk.learn(games)  # 이미 확인된 종류는 다시 묻지 않는다
         for g, (_, items) in games.items():
             queue.save(check / g / "항목.json", items)
+
+    def wait(crew):
+        if crew.work:
+            print(f"AI에 묻는 중: 모두 {len(crew.work)}묶음, {agents}개씩 동시에", flush=True)
+        errors = crew.finish()
+        for e in errors:
+            print(" 실패", e)
+        collect()
+        return errors
 
     collect()
     if crew:
         send(games)
-        if crew.work:
-            print(f"AI에 묻는 중: 모두 {len(crew.work)}묶음, {agents}개씩 동시에", flush=True)
-        for e in crew.finish():
-            print(" 실패", e)
-        collect()
+        failed_ask = wait(crew)
+        again = [] if a.once or "투구" not in a.only else ask.build(asks, games, again=True)
+        if again and (a.second or not failed_ask):
+            print("모델과 다르게 읽은 투구 칸을 크게 한 번 더 묻습니다", flush=True)
+            other = ask.Crew(a.second, agents, per_hour=a.per_hour) if a.second and a.second != a.ai else crew
+            other.send(again)
+            wait(other)
+        if a.once or not ask.build(asks, games, a.ai_names, a.only):
+            ask.sweep(asks, games)
     elif a.ask_only:
-        waiting = ask.build(asks, games, a.ai_names, a.only)
+        waiting = ask.build(asks, games, a.ai_names, a.only) or ([] if a.once or "투구" not in a.only else ask.build(asks, games, again=True))
         if waiting:
             print(ask.question({k for _, k, _ in waiting}))
             for image, kind, n in waiting:
                 print(f"{image}  [{kind}] #{n[0]}~#{n[-1]}")
             print(f"\n위 그림을 모두 본 뒤 답을 {asks / '답.txt'} 하나에 쓰고(있으면 이어 쓴다) 다시 돌리세요")
             return
+        ask.sweep(asks, games)
 
     def wrap():
         """모든 경기의 결과를 새로 쓰고 요약한다."""

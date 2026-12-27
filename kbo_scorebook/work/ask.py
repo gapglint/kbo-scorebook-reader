@@ -20,6 +20,7 @@ import numpy as np
 
 from ..core import grid, labels, pitcher_table
 from . import crops, queue
+from .queue import UNKNOWN
 
 # 질문은 표준 입력으로 넘긴다. {image}는 그림 경로로, {name}은 그림 이름으로 바뀐다(그림이 있는 폴더에서 부른다).
 # 윈도우의 codex.cmd는 경로에 &나 %가 있으면 잘못 알아들어 이름만 넘긴다
@@ -28,13 +29,14 @@ from . import crops, queue
 CLI = {"claude": "claude -p --input-format stream-json --output-format stream-json --verbose --tools= --strict-mcp-config --disable-slash-commands --setting-sources user"
                  " --system-prompt '그림 속 야구 기록 기호를 읽어 지시한 형식으로만 답한다.'", "codex": "codex exec -i {name} --skip-git-repo-check -s read-only -", "gemini": "gemini"}
 OLD = {"claude": "claude -p --allowedTools Read"}  # 위의 선택 항목을 모르는 예전 판
-SIZE = {"투구": (40, 8, 280), "타석": (16, 4, 340), "기록표": (40, 5, 270)}  # 한 장의 칸 수, 한 줄의 칸 수, 칸의 높이
+AGAIN = "다시"  # 모델과 AI가 다르게 읽은 투구 칸을 크게 한 번 더 묻는 묶음
+SIZE = {"투구": (40, 8, 280), "타석": (16, 4, 340), "기록표": (40, 5, 270), AGAIN: (20, 5, 420)}  # 한 장의 칸 수, 한 줄의 칸 수, 칸의 높이
 
 HEAD = """KBO 방식 손글씨 야구 기록지에서 잘라낸 칸들을 읽는다. 칸마다 왼쪽 위에 #번호가 있다. 흐린 부분은 이웃 칸이니 읽지 않는다.
 보이는 대로 읽고, 확실하지 않으면 추측하지 말고 ?로 답한다. 그림은 한 번만 본다. 확대하거나 다른 파일을 열지 않는다.
 답은 설명 없이 한 줄에 하나씩 "번호 답"으로 쓴다.
 """
-ASK = {"투구": """[투구] 왼쪽의 좁은 세로 띠에 적힌 투구를 던진 순서대로. 위에서 아래로 읽고, 띠가 넘치면 왼쪽이나 오른쪽 칸의 하단에서 위로 이어진다.
+ASK = {"투구": """[투구] 왼쪽의 좁은 세로 띠에 적힌 투구를 던진 순서대로. 띠에 투구가 하나도 없으면 none. 위에서 아래로 읽고, 띠가 넘치면 왼쪽이나 오른쪽 칸의 하단에서 위로 이어진다.
 S ○ 빈 원 / W ⊖ ⊘ 곧은 선이 원을 가로지름 / F △ / B \\ 짧은 빗금 / H θ 기울고 길쭉한 고리에 꼬리가 교차, &나 8처럼도 보임(대개 마지막)
 X × 고의4구 / BW ● / BF ▲ / V v / P1 P2 P3 짧은 획 1~3개가 붙은 선(견제)
 C 투수 교체: 물결선이 칸의 위쪽과 왼쪽을 따라 있으면 맨 앞에, 투구란을 가로지르면 그 자리에
@@ -51,20 +53,30 @@ center(가운데): I II III(아웃) earned(빗금 친 원) unearned(빈 원) hal
 """,
        "기록표": """[기록표] 숫자는 정수로, 점(.)이나 빈칸은 0. 8을 f처럼, 4와 7을 꼬리를 길게 쓰기도 한다. name은 한글 이름. 예: 40 85
 """}
+# 사람도 함께 보는 타석 결과를 알려 준다. 모델이 읽은 투구는 여전히 알려 주지 않는다.
+# 볼넷은 알려 주지 않는다. 볼이 3개만 적힌 칸에 없는 볼을 채워 넣은 적이 있다
+MORE = """번호 옆에 영어가 있으면 이 타석의 마지막 투구에 대한 것이다: hit 타구(마지막이 H) / K 삼진(마지막이 S나 W). 읽은 것이 이와 맞지 않으면 띠 양옆에 넘쳐 적은 투구를 빠뜨리지 않았는지, H와 W를 바꿔 읽지 않았는지 다시 본다. 그래도 다르면 보이는 대로 쓴다. 볼카운트에 맞추려고 없는 투구를 넣지 않는다. 실제로 덜 적힌 칸도 있다. 영어는 답에 쓰지 않는다.
+"""
+ENDS = {None: "", "walk": "", "hit_by_pitch": "", "intentional_walk": "", "strikeout": " K"}  # 나머지는 hit
 TAGS = {"second": "2nd", "third": "3rd"}
 
 
 def question(kinds):
-    return HEAD + "".join(ASK[k] for k in ASK if k in kinds)
+    return HEAD + "".join(ASK[k] for k in ASK if k in kinds) + (ASK["투구"] + MORE if AGAIN in kinds else "")
 
 
 def _batches(folder):
     return [(p, queue.load(p)) for p in sorted(Path(folder).glob("묶음*.목록.json"))]
 
 
-def asked(folder):
-    """이미 그림에 넣은 항목의 이름들"""
-    return {i for _, b in _batches(folder) for ids in b["asked"].values() for i in ids}
+def asked(folder, again=False):
+    """이미 그림에 넣은 항목의 이름들. again: 다시 물은 것만"""
+    return {i for _, b in _batches(folder) if (b["kind"] == AGAIN) == again for ids in b["asked"].values() for i in ids}
+
+
+def split_over(q):
+    """모델과 AI가 다르게 읽어 아직 정해지지 않은 투구 칸인지"""
+    return q["kind"] == "투구" and q["ai"] is not None and q["human"] is None and queue.settled(q)[1] is None
 
 
 def answers(folder):
@@ -98,18 +110,33 @@ def cut(folder, g, items, names=False, kinds=tuple(ASK)):
     """물어볼 칸을 미리 잘라 둔다. 사진을 읽을 때 하면 격자를 다시 찾지 않아도 된다."""
     table = pitcher_table.find(g) if any(q["kind"] == "기록표" for q in items) else None
     for k in {_key(q) for q in items if q["kind"] in kinds and not q.get("ref") and (names or q["field"] != "name")}:
-        crops.write(crops.tile(folder, *k), crops.crop(g, *k, table, SIZE[k[0]][2]))
+        crops.write(crops.tile(folder, *k), crops.crop(g, *k, table, SIZE[AGAIN if k[0] == "투구" else k[0]][2]))
 
 
-def build(folder, games, names=False, kinds=tuple(ASK), full=False):
+def sweep(folder, games):
+    """다시 물을 일이 없는 칸의 그림을 지운다."""
+    for g, (_, items) in games.items():
+        box = Path(folder).parent / g / "칸"
+        if box.is_dir():
+            for q in items:
+                if q["kind"] == "투구" and q["ai"] is not None and not (split_over(q) and "first" not in q):
+                    crops.tile(box.parent, *_key(q)).unlink(missing_ok=True)
+            if not any(box.iterdir()):
+                box.rmdir()
+
+
+def build(folder, games, names=False, kinds=tuple(ASK), full=False, again=False):
     """아직 묻지 않은 항목으로 그림을 만들고, 답이 없는 그림들을 돌려준다. games: {경기: (사진, 항목들)}. 이름은 names=True일 때만 넣는다.
-    full: 그림 한 장을 채우지 못하는 나머지는 다음으로 미룬다. 덜 찬 그림도 부르는 값은 비슷하다."""
+    full: 그림 한 장을 채우지 못하는 나머지는 다음으로 미룬다. 덜 찬 그림도 부르는 값은 비슷하다.
+    again: 새 항목 대신, 모델과 AI가 다르게 읽은 투구 칸을 크게 한 번 더 묻는다."""
     folder, todo = Path(folder), {}
-    old, already = _batches(folder), asked(folder)
+    old, already = _batches(folder), asked(folder, again)
     for game, (_, items) in games.items():
         for q in items:
-            if q["ai"] is None and q["human"] is None and not q.get("ref") and q["id"] not in already and q["kind"] in kinds and (names or q["field"] != "name"):
+            fresh = split_over(q) if again else q["ai"] is None and q["human"] is None and not q.get("ref")
+            if fresh and q["id"] not in already and q["kind"] in kinds and (names or q["field"] != "name"):
                 kind, *rest = _key(q)
+                kind = AGAIN if again else kind
                 todo.setdefault((kind, game, *rest), []).append(q)
     number = max((int(n) for _, b in old for n in b["asked"]), default=0)
     made, last, used = len(old), (None, None, None), []
@@ -118,29 +145,33 @@ def build(folder, games, names=False, kinds=tuple(ASK), full=False):
         for i in range(0, len(mine) // size * size if full else len(mine), size):
             tiles, asks = [], {}
             for (_, game, key, field), qs in mine[i:i + size]:
+                kind = qs[0]["kind"]
                 path = crops.tile(folder.parent / game, kind, key, field)
                 if path.exists():
                     tile = cv2.imdecode(np.fromfile(str(path), np.uint8), 1)
-                    used.append(path)
+                    if tile.shape[0] != height and kind == "투구":
+                        tile = cv2.resize(tile, (round(tile.shape[1] * height / tile.shape[0]), height), interpolation=cv2.INTER_AREA)
+                    if kind != "투구" or again:  # 처음 묻는 투구 칸은 다시 물을 수 있으니 남긴다(sweep)
+                        used.append(path)
                 else:
                     if last[0] != game:
                         g = grid.detect(games[game][0], labels.load_sheet(folder.parent / game / "초벌.json").get("turned", False))
                         last = game, g, pitcher_table.find(g)
                     tile = crops.crop(last[1], kind, key, field, last[2], height)
                 number += 1
-                tag = "" if kind == "투구" else " " + " ".join(TAGS.get(q["field"], q["field"]) for q in qs)
+                tag = ("" if not again else ENDS.get(qs[0].get("result"), " hit")) if kind == "투구" else " " + " ".join(TAGS.get(q["field"], q["field"]) for q in qs)
                 tiles.append((f"#{number}{tag}", tile))
                 asks[number] = [q["id"] for q in qs]
             made += 1
             crops.write(folder / f"묶음{made:03d}.png", crops.sheet(tiles, across))
-            queue.save(folder / f"묶음{made:03d}.목록.json", {"kind": kind, "asked": asks})
+            queue.save(folder / f"묶음{made:03d}.목록.json", {"kind": AGAIN if again else kind, "asked": asks})
     for path in used:
         path.unlink()
     for box in {path.parent for path in used}:
         if not any(box.iterdir()):
             box.rmdir()
     done = answers(folder)
-    need = {q["id"] for _, items in games.values() for q in items if q["human"] is None and q["ai"] is None}  # 그사이 사람이 정한 것은 묻지 않는다
+    need = {q["id"] for _, items in games.values() for q in items if q["human"] is None and (q["ai"] is None or split_over(q))}  # 그사이 사람이 정한 것은 묻지 않는다
     left = [(p.with_name(p.name.replace(".목록.json", ".png")), b) for p, b in _batches(folder)
             if any(int(n) not in done and not need.isdisjoint(ids) for n, ids in b["asked"].items())]
     return [(p, b["kind"], [int(n) for n in b["asked"]]) for p, b in left]
@@ -208,9 +239,9 @@ class Crew:
                 self.work[b[0]] = self.pool.submit(self._try, b)
 
     def finish(self):
-        """모두 끝나기를 기다린다. [오류]"""
+        """맡긴 것이 모두 끝나기를 기다린다. [오류]"""
         errors = [f.result() for f in self.work.values()]
-        self.pool.shutdown()
+        self.work = {}
         skipped = errors.count("")
         if skipped:
             errors.append(f"AI가 답하지 못해 {skipped}묶음은 묻지 않았습니다. 사용 한도에 닿았거나 로그인이 풀렸을 수 있습니다. 나중에 같은 명령을 다시 돌리면 남은 것만 묻습니다")
@@ -269,13 +300,16 @@ class Crew:
 def run(batches, cli, at_once=3, timeout=600):
     crew = Crew(cli, at_once, timeout)
     crew.send(batches)
-    return crew.finish()
+    try:
+        return crew.finish()
+    finally:
+        crew.pool.shutdown()
 
 
 def collect(folder, games):
     """답을 항목에 넣는다. 형식에 맞지 않는 답은 '?'가 되어 사람에게 간다."""
     index, done = {q["id"]: q for _, items in games.values() for q in items}, answers(folder)
-    by = _by(folder)
+    by, first = _by(folder), {}
     for _, b in _batches(folder):
         for n, ids in b["asked"].items():
             if int(n) not in done:
@@ -284,5 +318,11 @@ def collect(folder, games):
             values = values if len(values) == len(ids) else ["?"] * len(ids)
             for i, v in zip(ids, values):
                 if i in index:
-                    index[i]["ai"] = queue.clean(index[i]["field"], v)
-                    index[i]["by"] = by[int(n)]
+                    q, v = index[i], queue.clean(index[i]["field"], v)
+                    if b["kind"] == AGAIN:  # 크게 보고 읽은 답을 쓴다. 이번에도 모르면 앞의 답을 둔다
+                        q["first"] = first.get(i, UNKNOWN)
+                        if v == UNKNOWN:
+                            continue
+                    else:
+                        first[i] = v
+                    q["ai"], q["by"] = v, by[int(n)]

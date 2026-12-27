@@ -9,6 +9,7 @@ import math
 import numpy as np
 
 from ..predict import pitches
+from . import truth
 
 WRONG = .03  # 틀리는 비율이 95% 확률로 이보다 낮다고 볼 수 있어야 한다. 하나도 안 틀리면 125칸쯤에서 켜진다
 GAMES = 20   # 한두 경기의 글씨만 보고 정하지 않는다
@@ -48,9 +49,10 @@ def sort(q):
     """이 칸의 종류. 모델과 AI의 답이 다 있고 서로 다를 때만. 아니면 None"""
     if q["ai"] is None or q["ai"] == q["model"]:
         return None
-    key = q.get("by"), q["id"], q["model"], q["ai"], q.get("result"), len(q.get("seen") or ())
+    key = q.get("by"), q["id"], q["model"], q["ai"], q.get("result"), len(q.get("seen") or ()), q.get("first")
     if key not in _known:
-        _known[key] = (f"[{q['by']}] " if q.get("by") else "") + _sort(q)  # AI마다 잘 읽는 것이 다르니 따로 센다
+        again = "" if "first" not in q else "두 번 물어 같은 답, " if q["first"] == q["ai"] else "두 번 물어 다른 답, "
+        _known[key] = (f"[{q['by']}] " if q.get("by") else "") + again + _sort(q)  # AI마다 잘 읽는 것이 다르니 따로 센다
     return _known[key]
 
 
@@ -69,8 +71,11 @@ def _sort(q):
         return f"투구: AI가 모름, 규칙에 모델 {rule(fits)}"
     if ai.replace("-", "") == model.replace("-", ""):
         return "투구: 가로선만 다름"
+    changes = lambda s: [i for i, w in enumerate(w for w in s.split() if w[0] != "P") if w == "C"]
+    if changes(ai) != changes(model):
+        return "투구: 투수 교체가 다름"
     other, right = likely(q["seen"], q["result"], ai)
-    rules = f"규칙에 모델 {rule(fits)} AI {rule(right)}"
+    rules = f"규칙에 모델 {rule(fits)} AI {rule(right)}" + (", 가로선도 다름" if ai.count("-") != model.count("-") else "")
     a, b = ai.split(), model.split()
     if len(a) == len(b) and a[:-1] == b[:-1] and {a[-1], b[-1]} == {"H", "W"}:
         return f"투구: 마지막이 H인지 W인지만 다름, {rules}"
@@ -78,13 +83,19 @@ def _sort(q):
     return f"투구: {rules}, 모델이 보기에 AI의 답이 " + ("비슷함" if gap <= 1 else "조금 덜함" if gap <= 2 else "꽤 덜함" if gap <= 8 else "아님")
 
 
-def count(games, sampled=None):
-    """{경기: {종류: [사람이 본 칸, AI가 맞은 칸, 모델이 맞은 칸]}}. games: {경기: 항목들}. sampled: 표본에서 사람이 고른 값"""
+def count(games, sampled=None, known=None):
+    """{경기: {종류: [사람이 본 칸, AI가 맞은 칸, 모델이 맞은 칸]}}. games: {경기: 항목들}. sampled: 표본에서 사람이 고른 값. known: truth.load로 읽은 정답"""
     out = {}
     for g, items in games.items():
         for q in items:
             right = (sampled or {}).get(q["id"], q["human"])
             kind = sort(q) if right not in (None, "?") else None
+            if right is None and known and q["kind"] == "투구" and (v := truth.find(known, g, q["key"])) is not None:
+                kind = sort(q) if truth.fair(q, known) else None
+                if kind:
+                    n = out.setdefault(g, {}).setdefault(kind, [0, 0, 0])
+                    n[0], n[1], n[2] = n[0] + 1, n[1] + truth.same(q["ai"], v, known), n[2] + truth.same(q["model"], v, known)
+                continue
             if kind:
                 n = out.setdefault(g, {}).setdefault(kind, [0, 0, 0])
                 n[0] += 1
@@ -150,5 +161,5 @@ def report(table, waiting):
         n = table.get(kind, [0, 0, 0, 0])
         who = winner(n)
         state = f"{'AI' if who == 'ai' else '모델'} 값으로 자동 확정" if who else f"남은 칸 {waiting.get(kind, 0)}"
-        out.append(f"  {kind} | 사람이 본 {n[0]}칸({n[3]}경기) 중 AI {n[1]}, 모델 {n[2]} 맞음 | {state}")
+        out.append(f"  {kind} | 답을 아는 {n[0]}칸({n[3]}경기) 중 AI {n[1]}, 모델 {n[2]} 맞음 | {state}")
     return "\n".join(out)
