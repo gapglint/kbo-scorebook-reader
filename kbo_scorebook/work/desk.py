@@ -120,6 +120,9 @@ class Desk:
         d = queue.apply(d, items)
         compare.drop_changes(d, items, ref)
         line = result.write(self.out, game, d, items, wrong, compare.listed(ref))
+        for q in items:
+            if queue.running(q):  # 가로선이 있는지 모르는 칸은 학습에 쓰지 않는다
+                d["pitches"][q["key"]] += " ?"
         done = all(q["human"] is not None or queue.settled(q)[1] for q in items)  # 사람도 모르는 값은 그 값만 학습에서 빠진다
         d.update(reviewed=done, labeler="model+ai+human" if any(q["ai"] for q in items) else "model+human")
         queue.save(self.study / f"{game}.json", d)

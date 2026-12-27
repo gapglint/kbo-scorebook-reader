@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kbo_scorebook.work import queue, sample, trust, truth
+from kbo_scorebook.work import queue, trust, truth
 from kbo_scorebook.work.desk import Desk
 from tests.test_trust import cell, folder
 
@@ -16,7 +16,7 @@ class TruthTest(unittest.TestCase):
     def test_compares_only_what_the_truth_has(self):
         with tempfile.TemporaryDirectory() as t:
             k = write(Path(t) / "a.csv", [("가", "1-1", "S/W B H"), ("가", "1-2", "none")])
-        self.assertEqual(k["없음"], ["-", "C", "P"])
+        self.assertEqual(k["없음"], ["C", "P"])
         right = truth.find(k, "가", "1-1")
         self.assertTrue(truth.same("C W B- P1 H", right, k))
         self.assertFalse(truth.same("F B H", right, k))
@@ -24,7 +24,7 @@ class TruthTest(unittest.TestCase):
         self.assertIsNone(truth.find(k, "가", "1-3"))
         self.assertTrue(truth.fair(cell("가", "1-1", "S B H"), k))
         self.assertFalse(truth.fair(cell("가", "1-1", "C S W H"), k))   # 교체가 있는지는 이 정답으로 알 수 없다
-        self.assertFalse(truth.fair(cell("가", "1-1", "S- W H"), k))
+        self.assertFalse(truth.fair(cell("가", "1-1", "W B H", "S B H"), k))  # 정답이 S/W면 둘 다 맞아 누가 맞는지 모른다
 
     def test_bad_symbol_stops(self):
         with tempfile.TemporaryDirectory() as t, self.assertRaises(SystemExit):
@@ -47,6 +47,10 @@ class TruthTest(unittest.TestCase):
 
     def test_change_has_its_own_kind(self):
         self.assertIn("투수 교체가 다름", trust.sort(cell("가", "1-1", "C S B H")))
-        again = cell("가", "1-1", "S B H") | {"first": "S B H"}
-        self.assertTrue(trust.sort(again).startswith("두 번 물어 같은 답"))
-        self.assertEqual(sample.how({"first": "?"}, "모델과 AI 일치"), sample.SECOND)
+        self.assertIn("맞는 쪽이 AI", trust.sort(cell("가", "1-1", "S H") | {"tally": "ai"}))
+
+    def test_second_answer_alone_settles_nothing(self):
+        again = cell("가", "1-1", "S W H") | {"first": "S B H"}
+        self.assertEqual(queue.settled(again), (None, None))
+        self.assertIn("다시 물었을 때만", trust.sort(again))
+        self.assertTrue(trust.sort(cell("가", "1-1", "S B H") | {"first": "S B H"}).startswith("두 번 물어 같은 답"))

@@ -46,7 +46,8 @@ class TrustTest(unittest.TestCase):
         self.assertIsNone(trust.sort(cell("가", "1-1", "S W H")))
         self.assertIn("비슷함", trust.sort(cell("가", "1-1", "S B H")))
         self.assertIn("꽤 덜함", trust.sort(cell("가", "1-1", "S F H")))
-        self.assertIn("가로선만", trust.sort(cell("가", "1-1", "S W- H")))
+        dash = cell("가", "1-1", "S W- H")  # 주루 가로선만 다르면 던진 것은 같다
+        self.assertEqual((trust.sort(dash), queue.settled(dash)[0], queue.running(dash)), (None, "S W H", True))
         self.assertIn("H인지 W인지만 다름, 규칙에 모델 맞음 AI 어긋남", trust.sort(cell("가", "1-1", "S W W")))
         self.assertIn("AI가 모름", trust.sort(cell("가", "1-1", "?")))
 

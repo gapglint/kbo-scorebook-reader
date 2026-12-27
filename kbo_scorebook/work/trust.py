@@ -9,7 +9,7 @@ import math
 import numpy as np
 
 from ..predict import pitches
-from . import truth
+from . import queue, truth
 
 WRONG = .03  # 틀리는 비율이 95% 확률로 이보다 낮다고 볼 수 있어야 한다. 하나도 안 틀리면 125칸쯤에서 켜진다
 GAMES = 20   # 한두 경기의 글씨만 보고 정하지 않는다
@@ -47,12 +47,16 @@ def likely(seen, result, strip):
 
 def sort(q):
     """이 칸의 종류. 모델과 AI의 답이 다 있고 서로 다를 때만. 아니면 None"""
-    if q["ai"] is None or q["ai"] == q["model"]:
+    if q["ai"] is None or queue.agreed(q):
         return None
-    key = q.get("by"), q["id"], q["model"], q["ai"], q.get("result"), len(q.get("seen") or ()), q.get("first")
+    key = q.get("by"), q["id"], q["model"], q["ai"], q.get("result"), len(q.get("seen") or ()), q.get("first"), q.get("tally")
     if key not in _known:
-        again = "" if "first" not in q else "두 번 물어 같은 답, " if q["first"] == q["ai"] else "두 번 물어 다른 답, "
-        _known[key] = (f"[{q['by']}] " if q.get("by") else "") + again + _sort(q)  # AI마다 잘 읽는 것이 다르니 따로 센다
+        by = f"[{q['by']}] " if q.get("by") else ""
+        if queue.same(q, q["ai"], q["model"]):
+            _known[key] = by + "투구: 다시 물었을 때만 모델과 같음"
+        else:
+            again = "" if "first" not in q else "두 번 물어 같은 답, " if queue.same(q, q["first"], q["ai"]) else "두 번 물어 다른 답, "
+            _known[key] = by + again + _sort(q)  # AI마다 잘 읽는 것이 다르니 따로 센다
     return _known[key]
 
 
@@ -69,13 +73,13 @@ def _sort(q):
     rule = lambda ok: "맞음" if ok else "어긋남"
     if ai == "?":
         return f"투구: AI가 모름, 규칙에 모델 {rule(fits)}"
-    if ai.replace("-", "") == model.replace("-", ""):
-        return "투구: 가로선만 다름"
     changes = lambda s: [i for i, w in enumerate(w for w in s.split() if w[0] != "P") if w == "C"]
     if changes(ai) != changes(model):
         return "투구: 투수 교체가 다름"
+    if q.get("tally"):  # 던진 수가 서로 다르고, 기존 기록의 투구수가 한쪽 편을 든다
+        return "투구: 기존 투구수와 맞는 쪽이 " + ("AI" if q["tally"] == "ai" else "모델")
     other, right = likely(q["seen"], q["result"], ai)
-    rules = f"규칙에 모델 {rule(fits)} AI {rule(right)}" + (", 가로선도 다름" if ai.count("-") != model.count("-") else "")
+    rules = f"규칙에 모델 {rule(fits)} AI {rule(right)}"
     a, b = ai.split(), model.split()
     if len(a) == len(b) and a[:-1] == b[:-1] and {a[-1], b[-1]} == {"H", "W"}:
         return f"투구: 마지막이 H인지 W인지만 다름, {rules}"
@@ -99,8 +103,8 @@ def count(games, sampled=None, known=None):
             if kind:
                 n = out.setdefault(g, {}).setdefault(kind, [0, 0, 0])
                 n[0] += 1
-                n[1] += q["ai"] == right
-                n[2] += q["model"] == right
+                n[1] += queue.same(q, q["ai"], right)
+                n[2] += queue.same(q, q["model"], right)
     return out
 
 

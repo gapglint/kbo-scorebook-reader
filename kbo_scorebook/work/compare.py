@@ -4,7 +4,7 @@
 작업/대조/이닝.csv   경기,이닝,득점
 경기는 사진 파일 이름(확장자 제외)이다. 경기, 순번, 이닝 말고는 없는 열이나 빈칸이 있어도 된다.
 
-애매한 투구 칸은 합계가 맞아도 확정하지 않는다. 투구수가 같아도 종류(스트라이크와 헛스윙 등)는 틀릴 수 있다.
+애매한 투구 칸은 합계가 맞아도 확정하지 않는다. 투수 교체만 서로 다른 칸은 투구수로 가린다(witness). 투구수가 같아도 종류(스트라이크와 헛스윙 등)는 틀릴 수 있다.
 가짜 기록지 24장에서 투구수가 맞는다고 확정해 보니 48칸 중 3칸의 종류나 주루선이 틀렸다.
 """
 import csv
@@ -95,10 +95,60 @@ def drop_changes(d, items, ref):
     return list(ways[0][0])
 
 
+def _thrown(text):
+    return sum(w.rstrip("-") in pitches.P.PITCHES for w in text.split())
+
+
+def witness(d, items, ref):
+    """모델과 AI가 갈린 투구 칸에서 기존 투구수가 누구 편인지 본다.
+
+    투수 교체만 다르면 정한다(change): 그 앞뒤 투수의 투구수가 기록과 똑같은 쪽. 던진 것은 둘이 같게 읽었으니 교체 자리만 남은 문제다.
+    던진 수가 다르면 적어만 둔다(tally): 기호는 여전히 틀릴 수 있어, 그런 칸에서 그쪽이 늘 맞는다고 확인되어야 쓴다(trust)."""
+    for q in items:
+        q.pop("change", None), q.pop("tally", None)
+    want = [ref["투수"][i].get("투구수") for i in sorted(ref["투수"])] if ref else []
+    split = [q for q in items if q["field"] == "strip" and q["human"] is None and q["ai"] not in (None, queue.UNKNOWN) and queue.settled(q)[1] is None]
+    if not want or None in want or not split:
+        return
+    d = queue.apply(d, items)
+    bare = lambda v: [w.rstrip("-") for w in v.split() if w != "C"]
+    count = lambda new: [p["pitches"] for p in _pitchers({**d, "pitches": {**d["pitches"], **new}})[0]]
+    cells = [q for q in split if bare(q["ai"]) == bare(q["model"]) and not queue.same(q, q["ai"], q["model"])]
+    have = count({})
+    if cells and have != want and len(cells) <= 12:
+        ways = [some for n in (1, 2, 3) for some in combinations(cells, n) if count({q["key"]: q["ai"] for q in some}) == want]
+        if len(ways) == 1:
+            for q in cells:
+                q["change"] = q["ai"] if any(q is w for w in ways[0]) else q["model"]
+            d = queue.apply(d, items)
+            have = count({})
+    if len(have) != len(want):
+        return
+    counted, threw, _, _ = _pitchers(d)
+    for q in cells:
+        who = threw.get(q["key"], set())
+        if "C" in q["model"].split() and who:
+            who = who | {max(1, min(who) - 1)}
+        if "change" not in q and who and all(have[i - 1] == want[i - 1] for i in who) and count({q["key"]: q["ai"]}) != want:
+            q["change"] = q["model"]
+    mine = {}
+    for q in split:
+        who = threw.get(q["key"], set())
+        if q not in cells and len(who) == 1 and _thrown(q["ai"]) != _thrown(q["model"]):
+            mine.setdefault(next(iter(who)), []).append(q)
+    for i, qs in mine.items():
+        gap = want[i - 1] - have[i - 1]
+        ways = [some for n in range(len(qs) + 1) for some in combinations(qs, n) if sum(_thrown(q["ai"]) - _thrown(q["model"]) for q in some) == gap] if len(qs) <= 5 else []
+        if len(ways) == 1:
+            for q in qs:
+                q["tally"] = "ai" if any(q is w for w in ways[0]) else "model"
+
+
 def check(d, items, ref, more=False):
     """항목에 기존 기록과 맞는지(ref) 적고 [(무엇, 읽은 값, 기존 기록)] 다른 곳을 돌려준다. more: 안 맞는 투수의 칸을 항목에 더한다."""
     if d.get("only"):  # 투구만 읽었으면 투구에 관한 것만 맞춘다
         ref = {"투수": {i: {k: v for k, v in r.items() if k in ("투구수", "타자", "스트라이크", "볼")} for i, r in ref["투수"].items()}, "이닝": {}}
+    witness(d, items, ref)
     d = queue.apply(d, items)
     drop_changes(d, items, ref)
     counted, threw, ended, pas = _pitchers(d)

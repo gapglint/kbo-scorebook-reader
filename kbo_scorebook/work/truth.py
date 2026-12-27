@@ -9,7 +9,7 @@ from collections import Counter
 from ..core import labels, pitches as P
 from . import queue
 
-EXTRA = {"C": "C", "P": "P1 P2 P3", "-": "-"}  # 정답에 아예 적지 않았을 수 있는 것: 투수 교체, 견제, 주루 가로선
+EXTRA = {"C": "투수 교체(C)", "P": "견제(P1 P2 P3)"}  # 정답에 아예 적지 않았을 수 있는 것
 
 
 def load(path):
@@ -29,7 +29,7 @@ def load(path):
             names = w.rstrip("-").split("/")
             if not set(names) <= set(P.NAMES) or w.count("-") > 1:
                 raise SystemExit(f"{path} {i}줄: 모르는 기호 {w}")
-            found |= {n[0] for n in names if n[0] in "CP"} | ({"-"} if w.endswith("-") else set())
+            found |= {n[0] for n in names if n[0] in "CP"}
         out.setdefault(r["경기"].strip(), {})[r["칸"].strip()] = " ".join(words)
     return {"칸": out, "없음": sorted(set(EXTRA) - found)}
 
@@ -40,31 +40,32 @@ def find(known, game, key):
 
 def _plain(text, known):
     """정답에 적지 않은 표시를 뺀 기호들"""
-    gone = known["없음"]
-    words = [w.rstrip("-") if "-" in gone else w for w in text.split()]
-    return [w for w in words if w[0] not in gone]
+    return [w.rstrip("-") for w in text.split() if w[0] not in known["없음"]]
 
 
 def fair(q, known):
-    """이 칸으로 누가 맞는지 정해도 되는지. 정답에 없는 표시만큼은 두 답이 같아야 한다."""
-    if q["ai"] in (None, queue.UNKNOWN):
+    """이 칸으로 누가 맞는지 정해도 되는지. 정답에 없는 표시만큼은 두 답이 같아야 한다.
+    정답이 S/W여서 다른 두 답이 다 맞으면 누가 맞는지 알 수 없으니 세지 않는다."""
+    if q["ai"] in (None, queue.UNKNOWN) or queue.same(q, q["ai"], q["model"]):
         return q["ai"] is not None
-    rest = lambda s: [(i, w) for i, w in enumerate(s.split()) if w[0] in known["없음"]] + ([i for i, w in enumerate(s.split()) if w.endswith("-")] if "-" in known["없음"] else [])
-    return rest(q["ai"]) == rest(q["model"])
+    rest = lambda s: [(i, w.rstrip("-")) for i, w in enumerate(s.split()) if w[0] in known["없음"]]
+    right = find(known, q["id"].split("|")[0], q["key"])
+    return rest(q["ai"]) == rest(q["model"]) and not (same(q["ai"], right, known) and same(q["model"], right, known))
 
 
 def same(text, right, known):
+    """던진 것이 같은지. 주루 가로선은 보지 않는다"""
     if text in (None, queue.UNKNOWN):
         return False
     a, b = _plain(text, known), _plain(right, known)
-    return len(a) == len(b) and all(x.endswith("-") == y.endswith("-") and x.rstrip("-") in y.rstrip("-").split("/") for x, y in zip(a, b))
+    return len(a) == len(b) and all(x in y.split("/") for x, y in zip(a, b))
 
 
 def report(desk, games, known):
     """경기 이름이 들어가지 않은 채점표"""
     from . import trust
     from .sample import NO_MARK, how
-    seen, bad = Counter(), Counter()
+    seen, bad, vague = Counter(), Counter(), 0
     for g, (_, items) in games.items():
         if g not in known["칸"]:
             continue
@@ -77,10 +78,14 @@ def report(desk, games, known):
             if q and who is None or q is None and "?" in v.split():
                 name, value = "사람이 볼 칸(모델의 값으로 채점)", q["model"] if q else v.replace("?", "").strip()
             else:
-                name = how(q, who) if who != "사람" else "사람"
+                name = how(who) if who != "사람" else "사람"
             seen[name] += 1
+            vague += "/" in right
             bad[name] += not same(value, right, known)
     out = [f"정답이 있는 경기 {sum(g in known['칸'] for g in games)}개, 칸 {sum(seen.values())}개"]
+    if vague:
+        out.append(f"이 가운데 {vague}칸은 정답이 S/W처럼 구분되지 않아, 그 둘을 바꿔 읽어도 맞은 것으로 셌다")
+    out.append("주루 가로선(-)은 채점하지 않았다")
     if known["없음"]:
         out.append("정답에 없어 채점하지 않은 표시: " + ", ".join(EXTRA[k] for k in known["없음"]))
     for name, n in sorted(seen.items(), key=lambda v: (v[0] != NO_MARK, -v[1])):

@@ -51,6 +51,28 @@ class CompareTest(unittest.TestCase):
         next(q for q in items if q["field"] == "strip")["human"] = "C S F W"           # 사람이 고른 교체는 두고
         self.assertEqual(compare.drop_changes(d, items, REF), [])
 
+    def test_counts_settle_where_only_the_change_differs(self):
+        def ask(pitches, answers, counts=(6, 4)):
+            d = {**sheet(), "pitches": pitches}
+            items = [{**queue.item("가", "투구", k, "strip", pitches[k].replace(" ?", "")), "ai": v} for k, v in answers.items()]
+            compare.check(d, items, {**REF, "투수": {i: {"투구수": n} for i, n in enumerate(counts, 1)}})
+            return [(queue.settled(q)[0], q.get("tally")) for q in items]
+        right = {"1-1": "S S W", "1-2": "S F W", "1-3": "C S B W W"}
+        self.assertEqual(ask(right, {"1-3": "S B W W"}), [("C S B W W", None)])                      # 모델이 맞다
+        self.assertEqual(ask(right, {"1-2": "C S F W"}), [("S F W", None)])
+        self.assertEqual(ask({**right, "1-2": "C S F W"}, {"1-2": "S F W"}), [("S F W", None)])       # AI가 맞다
+        self.assertEqual(ask({**right, "1-3": "S B W W"}, {"1-3": "C S B W W"}), [("C S B W W", None)])
+        self.assertEqual(ask(right, {"1-3": "S B W W"}, (6, 5)), [(None, None)])                      # 기록과 맞지 않으면 사람이 본다
+        self.assertEqual(ask(right, {"1-3": "S F W W"}), [(None, None)])                              # 기호도 다르면 사람이 본다
+
+    def test_counts_only_note_who_fits_when_the_numbers_differ(self):
+        d = {**sheet(), "pitches": {"1-1": "S S W", "1-2": "S F F W", "1-3": "C S B W W"}}
+        q = {**queue.item("가", "투구", "1-2", "strip", "S F F W"), "ai": "S F W"}
+        compare.check(d, [q], REF)
+        self.assertEqual((q["tally"], queue.settled(q)), ("ai", (None, None)))
+        compare.check(d, [q], {**REF, "투수": {1: {"투구수": 7}, 2: {"투구수": 4}}})
+        self.assertEqual(q["tally"], "model")
+
     def test_files(self):
         with tempfile.TemporaryDirectory() as t:
             (Path(t) / "대조").mkdir()

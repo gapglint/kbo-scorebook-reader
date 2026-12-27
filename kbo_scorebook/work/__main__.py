@@ -110,8 +110,8 @@ def main():
     ap = argparse.ArgumentParser(prog="kbo_scorebook.work", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", nargs="*", default=["작업"], help="작업 폴더. 여럿이면 차례로 돌린다")
     ap.add_argument("--ai", help="claude, codex, gemini 또는 질문을 표준 입력으로 받는 명령. {image}는 그림 경로로 바뀐다")
-    ap.add_argument("--second", metavar="AI", help="모델과 다르게 읽은 투구 칸을 다시 물을 AI(기본: --ai와 같은 것). 예: --ai claude --second codex")
-    ap.add_argument("--once", action="store_true", help="다르게 읽은 칸을 다시 묻지 않는다. 토큰이 적게 들고 사람이 볼 칸은 늘어난다")
+    ap.add_argument("--second", metavar="AI", help="모델과 다르게 읽은 투구 칸을 크게 한 번 더 물을 AI(기본: 다시 묻지 않음). 다시 물은 답은 정답이나 검수로 확인된 종류에만 쓴다. 예: --ai claude --second codex")
+    ap.add_argument("--once", action="store_true", help=argparse.SUPPRESS)  # 전에 쓰던 선택 항목. 지금은 기본이다
     ap.add_argument("--truth", metavar="정답.csv", help="정답을 아는 경기로 채점하고, 모델과 AI가 다를 때 누가 맞는지 사람 대신 센다. 열: 경기, 칸, 투구")
     ap.add_argument("--agents", type=int, help="--ai로 동시에 부를 AI 수(기본: CPU 수의 3분의 1, 적어도 3). 많을수록 빠르고 사용 한도에 빨리 닿는다")
     ap.add_argument("--per-hour", type=int, help="AI를 한 시간에 이만큼만 부른다. 사진부터 모두 읽고, 사용 한도에 닿으면 쉬었다가 스스로 잇는다")
@@ -234,33 +234,28 @@ def main():
     def wait(crew):
         if crew.work:
             print(f"AI에 묻는 중: 모두 {len(crew.work)}묶음, {agents}개씩 동시에", flush=True)
-        errors = crew.finish()
-        for e in errors:
+        for e in crew.finish():
             print(" 실패", e)
         collect()
-        return errors
 
     collect()
     if crew:
         send(games)
-        failed_ask = wait(crew)
-        again = [] if a.once or "투구" not in a.only else ask.build(asks, games, again=True)
-        if again and (a.second or not failed_ask):
+        wait(crew)
+        again = ask.build(asks, games, again=True) if a.second and "투구" in a.only else []
+        if again:
             print("모델과 다르게 읽은 투구 칸을 크게 한 번 더 묻습니다", flush=True)
-            other = ask.Crew(a.second, agents, per_hour=a.per_hour) if a.second and a.second != a.ai else crew
+            other = ask.Crew(a.second, agents, per_hour=a.per_hour) if a.second != a.ai else crew
             other.send(again)
             wait(other)
-        if a.once or not ask.build(asks, games, a.ai_names, a.only):
-            ask.sweep(asks, games)
     elif a.ask_only:
-        waiting = ask.build(asks, games, a.ai_names, a.only) or ([] if a.once or "투구" not in a.only else ask.build(asks, games, again=True))
+        waiting = ask.build(asks, games, a.ai_names, a.only)
         if waiting:
             print(ask.question({k for _, k, _ in waiting}))
             for image, kind, n in waiting:
                 print(f"{image}  [{kind}] #{n[0]}~#{n[-1]}")
             print(f"\n위 그림을 모두 본 뒤 답을 {asks / '답.txt'} 하나에 쓰고(있으면 이어 쓴다) 다시 돌리세요")
             return
-        ask.sweep(asks, games)
 
     def wrap():
         """모든 경기의 결과를 새로 쓰고 요약한다."""

@@ -63,7 +63,7 @@ class PitchTest(unittest.TestCase):
         top, left, tail = (slice(98, 101), slice(198, 300)), (slice(98, 190), slice(196, 199)), (slice(98, 101), slice(100, 225))
         self.assertEqual(edges(), (None, False))
         self.assertEqual(edges(top, left), (True, False))
-        self.assertEqual(edges(top), (None, False))        # 위쪽 선만으로는 정하지 않는다
+        self.assertEqual(edges(top), (False, None))        # 윗선만 있으면 교체가 아니다
         self.assertEqual(edges(tail), (False, False))      # 앞 이닝 칸의 교체선이 넘어온 끝자락
         self.assertEqual(edges(left), (False, False))      # 타자를 바꿀 때 긋는 세로선
         self.assertEqual(edges((slice(98, 101), slice(198, 245)), left), (True, False))  # 짧게 그은 윗선

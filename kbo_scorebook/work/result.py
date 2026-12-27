@@ -41,7 +41,8 @@ def write(folder, name, d, items, wrong=None, known=()):
     counted = pitches.by_pitcher(rows)
     left = [q for q in items if queue.settled(q)[1] is None]
     doubt = {(q["kind"], q["key"]) for q in left}
-    mark = lambda kind, key: "확인" if (kind, key) in doubt else ""
+    line = {("투구", q["key"]) for q in items if queue.running(q)}  # 던진 것은 정해졌고 주루 가로선만 모르는 칸
+    mark = lambda kind, key: "확인" if (kind, key) in doubt else "주루만 확인" if (kind, key) in line else ""
     cells = {(p.column, p.slot): p for p in pas}
     who, pitcher, seen = {}, 0, False
     for q in rows:  # 칸마다 던진 투수의 순번

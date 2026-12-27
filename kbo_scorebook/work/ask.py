@@ -110,19 +110,7 @@ def cut(folder, g, items, names=False, kinds=tuple(ASK)):
     """물어볼 칸을 미리 잘라 둔다. 사진을 읽을 때 하면 격자를 다시 찾지 않아도 된다."""
     table = pitcher_table.find(g) if any(q["kind"] == "기록표" for q in items) else None
     for k in {_key(q) for q in items if q["kind"] in kinds and not q.get("ref") and (names or q["field"] != "name")}:
-        crops.write(crops.tile(folder, *k), crops.crop(g, *k, table, SIZE[AGAIN if k[0] == "투구" else k[0]][2]))
-
-
-def sweep(folder, games):
-    """다시 물을 일이 없는 칸의 그림을 지운다."""
-    for g, (_, items) in games.items():
-        box = Path(folder).parent / g / "칸"
-        if box.is_dir():
-            for q in items:
-                if q["kind"] == "투구" and q["ai"] is not None and not (split_over(q) and "first" not in q):
-                    crops.tile(box.parent, *_key(q)).unlink(missing_ok=True)
-            if not any(box.iterdir()):
-                box.rmdir()
+        crops.write(crops.tile(folder, *k), crops.crop(g, *k, table, SIZE[k[0]][2]))
 
 
 def build(folder, games, names=False, kinds=tuple(ASK), full=False, again=False):
@@ -147,12 +135,9 @@ def build(folder, games, names=False, kinds=tuple(ASK), full=False, again=False)
             for (_, game, key, field), qs in mine[i:i + size]:
                 kind = qs[0]["kind"]
                 path = crops.tile(folder.parent / game, kind, key, field)
-                if path.exists():
+                if path.exists() and not again:
                     tile = cv2.imdecode(np.fromfile(str(path), np.uint8), 1)
-                    if tile.shape[0] != height and kind == "투구":
-                        tile = cv2.resize(tile, (round(tile.shape[1] * height / tile.shape[0]), height), interpolation=cv2.INTER_AREA)
-                    if kind != "투구" or again:  # 처음 묻는 투구 칸은 다시 물을 수 있으니 남긴다(sweep)
-                        used.append(path)
+                    used.append(path)
                 else:
                     if last[0] != game:
                         g = grid.detect(games[game][0], labels.load_sheet(folder.parent / game / "초벌.json").get("turned", False))

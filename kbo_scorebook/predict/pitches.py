@@ -92,7 +92,7 @@ def red_edges(grid, col, row):
 
 
 def red_change(edges):
-    """(새 타자부터 교체인지, 확인이 필요한지). 교체선은 칸의 왼쪽 위 모서리에서 시작해 윗변과 왼쪽 변을 따라 긋는다. 모르면 None
+    """(새 타자부터 교체인지, 확인이 필요한지. None이면 투구 모델이 교체로 보았을 때만 필요하다). 교체선은 칸의 왼쪽 위 모서리에서 시작해 윗변과 왼쪽 변을 따라 긋는다. 모르면 None
 
     실제 컬러 기록지에서 교체 칸은 두 변 모두 .26을 넘었고, 다른 칸은 둘 가운데 하나가 늘 .06 아래였다."""
     before, top, back, side = edges
@@ -101,6 +101,8 @@ def red_change(edges):
         return True, came
     if came and side < .15 or side > .35 and top < .1:  # 왼쪽 세로선만 있는 것은 타자 교체나 위 칸에서 내려온 꼬리다
         return False, False
+    if top > .22:  # 윗선만 있다. 실제 컬러 100장에서 이런 칸은 모두 끝자락이나 글씨였고 교체는 없었다
+        return False, side > .12 or None
     return None, min(top, side) > .12
 
 
@@ -251,10 +253,10 @@ def read_pitches(grid, results=None, model=None, cols=None):
         for i, v in enumerate(x):
             red = red_rows(v)
             change, unsure = shape[i]
+            if unsure or (change is None or unsure is None) and maps[i, c, :upper].max() > .3:
+                doubt.add(keys[i])  # 투구 모델만 교체로 보았다. 색이 바랜 사진일 수 있다
             if change is False:
                 maps[i, c, :upper] *= .1
-            if unsure or change is None and maps[i, c, :upper].max() > .3:
-                doubt.add(keys[i])  # 투구 모델만 교체로 보았다. 색이 바랜 사진일 수 있다
             maps[i, c, upper:][~red[upper:]] *= .1
             if mid[i][0] > .5 and not red[min(len(red) - 1, int(mid[i][1] // P.STRIDE))]:
                 mid[i] = (.5, mid[i][1])  # 교체로 세지 않고 확인 표시만 남긴다

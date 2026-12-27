@@ -83,17 +83,19 @@ class AskTest(unittest.TestCase):
             (asks / "답001.txt").write_text("1 B H\n2 S W\n3 ?\n4 none\n# AI claude\n", encoding="utf-8")
             ask.collect(asks, games)
             self.assertEqual([queue.settled(q)[0] for q in items], ["B H", None, None, ""])
-            with mock.patch.object(crops, "sheet", wraps=crops.sheet) as drawn:
+            self.assertFalse((t / "가" / "칸").exists())
+            queue.save(t / "가" / "초벌.json", {"version": 1})
+            blank = np.full((420, 300, 3), 255, np.uint8)
+            with mock.patch.object(crops, "sheet", wraps=crops.sheet) as drawn, mock.patch.object(ask.grid, "detect"), \
+                    mock.patch.object(ask.pitcher_table, "find"), mock.patch.object(crops, "crop", return_value=blank):
                 (image, kind, numbers), = ask.build(asks, games, again=True)
             self.assertEqual((kind, numbers, [n for n, _ in drawn.call_args[0][0]]), (ask.AGAIN, [5, 6], ["#5 hit", "#6"]))  # 볼넷은 알려 주지 않는다
             self.assertIn("hit", ask.question([kind]))
             (asks / "답002.txt").write_text("5 S H\n6 ?\n# AI codex\n", encoding="utf-8")
             ask.collect(asks, games)
             self.assertEqual([(q["ai"], q.get("first"), q["by"]) for q in items[1:3]], [("S H", "S W", "codex"), ("?", "?", "claude")])
-            self.assertEqual(queue.settled(items[1])[0], "S H")
+            self.assertEqual(queue.settled(items[1]), (None, None))  # 다시 물어 같아진 것만으로는 정하지 않는다
             self.assertEqual(ask.build(asks, games, again=True), [])  # 두 번까지만 묻는다
-            ask.sweep(asks, games)
-            self.assertFalse((t / "가" / "칸").exists())
 
     def test_full_holds_back_the_rest(self):
         with tempfile.TemporaryDirectory() as t:

@@ -72,12 +72,29 @@ def make(game, d):
     return out
 
 
+def same(q, value, other):
+    """두 판독이 같은지. 투구 칸은 주루 가로선(-)이 달라도 던진 것은 같다"""
+    return value == other or q.get("field") == "strip" and UNKNOWN not in (value, other) and value.replace("-", "") == other.replace("-", "")
+
+
+def agreed(q):
+    """처음 물은 AI의 답이 모델과 같은지. 다시 물어 같아진 것은 넣지 않는다: 실제 기록지에서 126칸 중 12칸이 틀렸다"""
+    return q["ai"] is not None and q["ai"] != UNKNOWN and same(q, q["ai"], q["model"]) and ("first" not in q or same(q, q["first"], q["model"]))
+
+
+def running(q):
+    """투구는 정해졌지만 주루 가로선이 있는지는 모델과 AI가 다른 칸인지"""
+    return q.get("field") == "strip" and q["human"] is None and q["ai"] not in (None, UNKNOWN) and settled(q)[1] is not None and q["ai"].count("-") != q["model"].count("-")
+
+
 def settled(q):
     """(정해진 값, 누가 정했는지) 또는 (None, None)"""
     if q["human"] is not None:
         return (None, None) if q["human"] == UNKNOWN else (q["human"], "사람")
-    if q["ai"] is not None and q["ai"] != UNKNOWN and q["ai"] == q["model"]:
+    if agreed(q):
         return q["model"], "모델과 AI 일치"
+    if q.get("change") is not None:  # compare.witness
+        return q["change"], "기존 기록과 일치"
     if q.get("ref"):
         return q["model"], "기존 기록과 일치"
     if q.get("rule") is not None:
