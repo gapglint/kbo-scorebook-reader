@@ -2,6 +2,7 @@
 
 정답.csv의 열은 경기(사진 파일 이름, 확장자 제외), 칸(열-타순), 투구(예: B S- F H). 투구가 없는 칸은 none.
 정답에서 구분하지 않은 기호는 S/W처럼 적는다. 모르는 칸은 넣지 않는다. 학습에 쓴 경기도 넣지 않는다.
+확인 열은 없어도 된다. 사람이 사진을 보고 확인한 칸에 1을 적으면 --teach가 그 칸을 빠짐없이 가르친다.
 """
 import csv
 from collections import Counter
@@ -13,7 +14,7 @@ EXTRA = {"C": "투수 교체(C)", "P": "견제(P1 P2 P3)"}  # 정답에 아예 �
 
 
 def load(path):
-    """{"칸": {경기: {칸: 투구}}, "없음": 정답 파일 어디에도 없는 표시들}"""
+    """{"칸": {경기: {칸: 투구}}, "없음": 정답 파일 어디에도 없는 표시들, "사람": {경기: [사람이 확인한 칸]}}"""
     try:
         with open(path, encoding="utf-8-sig", newline="") as f:
             rows = list(csv.DictReader(f))
@@ -22,7 +23,7 @@ def load(path):
             rows = list(csv.DictReader(f))
     if not rows or not {"경기", "칸", "투구"} <= set(rows[0]):
         raise SystemExit(f"{path}: 경기, 칸, 투구 열이 있어야 합니다")
-    out, found = {}, set()
+    out, found, seen = {}, set(), {}
     for i, r in enumerate(rows, 2):
         words = [] if (r["투구"] or "").strip() in ("", "none") else r["투구"].upper().split()
         for w in words:
@@ -31,7 +32,9 @@ def load(path):
                 raise SystemExit(f"{path} {i}줄: 모르는 기호 {w}")
             found |= {n[0] for n in names if n[0] in "CP"}
         out.setdefault(r["경기"].strip(), {})[r["칸"].strip()] = " ".join(words)
-    return {"칸": out, "없음": sorted(set(EXTRA) - found)}
+        if (r.get("확인") or "").strip() not in ("", "0"):
+            seen.setdefault(r["경기"].strip(), []).append(r["칸"].strip())
+    return {"칸": out, "없음": sorted(set(EXTRA) - found), "사람": seen}
 
 
 def find(known, game, key):

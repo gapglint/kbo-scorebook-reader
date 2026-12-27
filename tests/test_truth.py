@@ -49,6 +49,12 @@ class TruthTest(unittest.TestCase):
         self.assertIn("투수 교체가 다름", trust.sort(cell("가", "1-1", "C S B H")))
         self.assertIn("맞는 쪽이 AI", trust.sort(cell("가", "1-1", "S H") | {"tally": "ai"}))
 
+    def test_reads_which_cells_a_person_checked(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "정답.csv"
+            p.write_text("경기,칸,투구,확인\n가,1-1,B H,1\n가,1-2,S H,\n나,1-1,H,0\n", encoding="utf-8")
+            self.assertEqual(truth.load(p)["사람"], {"가": ["1-1"]})
+
     def test_second_answer_alone_settles_nothing(self):
         again = cell("가", "1-1", "S W H") | {"first": "S B H"}
         self.assertEqual(queue.settled(again), (None, None))

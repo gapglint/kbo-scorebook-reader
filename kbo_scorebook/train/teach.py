@@ -3,7 +3,7 @@
   python -m kbo_scorebook.work --teach 학습정답.csv --exam 채점폴더 --truth 채점정답.csv 학습폴더 [학습폴더 ...]
 
 학습 폴더와 채점 폴더는 먼저 --pitches로 읽어 둔다. 정답 파일의 모양은 work/truth.py에 있다.
-1. 모든 학습 사진에서 모델이 자신 없어 하거나 확인 표시를 달고 틀린 칸(어려운 칸)은 모두, 쉬운 칸은 조금만 고른다.
+1. 모든 학습 사진에서 모델이 자신 없어 하거나 확인 표시를 단 칸, 사람이 확인해 모델이 틀렸다고 밝혀진 칸(어려운 칸)은 모두, 쉬운 칸은 조금만 고른다.
 2. 지금 모델을 어려운 칸 위주로 더 가르친다. 따로 처음부터 배운 둘째 모델도 만든다.
 3. 학습 사진의 10분의 1을 떼어 둔 것으로 어느 조합을 쓸지 고르고, 채점 사진은 마지막에 한 번만 쓴다.
 중간에 꺼지면 같은 명령으로 이어서 한다. 배우던 모델 하나는 처음부터 다시 배운다.
@@ -79,8 +79,8 @@ def _quiet():
     text.THREADS = 1
 
 
-def pick(folder, name, right, gone, dashes, out, easy):
-    """사진 하나에서 학습할 칸을 골라 저장한다. (어려운 칸, 쉬운 칸, 자리를 못 찾은 칸)"""
+def pick(folder, name, right, gone, dashes, out, easy, seen=()):
+    """사진 하나에서 학습할 칸을 골라 저장한다. seen: 사람이 확인한 칸. (어려운 칸, 쉬운 칸, 자리를 못 찾은 칸)"""
     d = labels.load_sheet(Path(folder) / "확인" / name / "초벌.json")
     inputs = P.strip_inputs(_open(folder, name, d))
     want, kinds = [], {"칸": right, "없음": gone}
@@ -90,8 +90,9 @@ def pick(folder, name, right, gone, dashes, out, easy):
             continue
         read = d["pitches"].get(key, "").split()
         flagged, good = "?" in read, truth.same(" ".join(w for w in read if w != "?"), right[key], kinds)
-        if flagged or good and _share(f"{name}|{key}") < easy:  # 표시 없이 틀린 칸은 기록이 틀린 것일 수도 있어 되풀이해 가르치지 않는다
-            want.append(((c, r), right[key].split(), flagged))
+        hard = flagged or key in seen and not good
+        if hard or good and _share(f"{name}|{key}") < easy:  # 표시 없이 틀린 칸은 기록이 틀린 것일 수도 있어, 사람이 확인하지 않았으면 가르치지 않는다
+            want.append(((c, r), right[key].split(), hard))
     lost, blobs, notes = 0, [], []
     maps = R.PitchModel().maps(np.stack([inputs[k] for k, *_ in want])) if want else []
     for (k, words, hard), m in zip(want, maps):
@@ -257,7 +258,7 @@ def run(folders, right, exam, exam_right, jobs, quick=False):
         note.write_text(same)
     todo = [n for n in train if not (box / f"{n}.zip").exists()]
     print(f"1/4 학습할 칸 고르기: {len(todo)}장", flush=True)
-    for _ in _each(pick, jobs, "고르기", [(str(where[n]), n, known["칸"][n], known["없음"], dashes, str(box), easy) for n in todo]):
+    for _ in _each(pick, jobs, "고르기", [(str(where[n]), n, known["칸"][n], known["없음"], dashes, str(box), easy, known["사람"].get(n, ())) for n in todo]):
         pass
     print("2/4 학습", flush=True)
     now = R.files()
