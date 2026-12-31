@@ -14,6 +14,8 @@ LOW = 0.18    # 이보다 흐린 봉우리는 보지 않는다
 DOUBT, COLOR_DOUBT = (.1, .8), .2  # 흑백 교체선의 확률이 이 사이면 확인하도록 표시한다. 놓치면 두 투수의 공이 합쳐지므로 아래쪽을 넓게 잡는다. 컬러는 색으로 가리니 그럴 필요가 없다
 MARGIN = 1.0  # 두 번째로 그럴듯한 판독보다 이만큼(로그 확률) 앞서지 않으면 확인하도록 표시한다
 SHIFTS = ((0, 0), (0, -4), (0, 4), (-4, 0), (4, 0))
+# 모델이 둘일 때 읽는 차례: (이만큼 앞서면 그만 읽는다, [(모델, 민 방향)]). 두 모델이 번갈아 네 방향을 나눠 맡는다
+STEPS = (2.5, ((0, 1), (0, 4), (1, 2), (1, 3))), (1.5, ((0, 2), (0, 3), (1, 1), (1, 4)))
 BLANK = .03  # 처음 읽었을 때 어떤 기호의 확률도 이보다 낮으면 빈 칸이다. 이런 칸은 여러 번 읽어도 LOW에 못 미친다
 NO_CHANGE = .025  # 교체선도 마찬가지로, 처음에 이보다 낮으면 여러 번 읽어도 DOUBT에 못 미친다
 EVENTS = ("P1", "P2", "P3", "C")  # 투구가 아닌 표시
@@ -33,22 +35,37 @@ class PitchModel:
     def __init__(self, path=None):
         self.sessions = [session(p) for p in (str(path).split(",") if path else files())]
 
-    def maps(self, inputs):
-        """조금씩 밀어 여러 번 읽고 평균 낸다. 첫 번에 기호가 전혀 안 보이면 한 번으로 끝낸다."""
-        x = np.asarray(inputs)
-        out = self._sum(x, SHIFTS[:1])
+    def maps(self, inputs, results=None):
+        """조금씩 밀어 여러 번 읽고 평균 낸다. 첫 번에 기호가 전혀 안 보이면 한 번으로 끝낸다.
+        results(칸마다의 타석 결과)를 주면, 모델이 둘일 때 읽는 도중에 답이 뚜렷해진 칸도 거기서 끝낸다."""
+        x, pair = np.asarray(inputs), len(self.sessions) == 2
+        total, n = self._sum(x, [(k, 0) for k in range(len(self.sessions))]), len(self.sessions)
+        out = total / n
         rest = np.nonzero(out[:, :len(P.NAMES)].max(axis=(1, 2, 3)) >= BLANK)[0]
-        if len(rest):
-            out[rest] = (out[rest] + self._sum(x[rest], SHIFTS[1:])) / len(SHIFTS)
+        steps = STEPS if pair else ((0, [(k, i) for k in range(n) for i in range(1, len(SHIFTS))]),)
+        for enough, reads in steps:
+            if pair and results is not None:
+                rest = np.array([i for i in rest if not _clear(decode(peaks(out[i]), results[i]), enough)], int)
+            if not len(rest):
+                break
+            total[rest] += self._sum(x[rest], reads)
+            n += len(reads)
+            out[rest] = total[rest] / n
         return out
 
-    def _sum(self, x, shifts):
+    def _sum(self, x, reads):
+        """reads: [(모델 번호, SHIFTS의 번호)]"""
         out = 0
-        for dy, dx in shifts:
-            moved = {"strips": np.roll(x, (dy, dx), (2, 3)).astype(np.float32) / 255}
-            p = sum(1 / (1 + np.exp(-s.run(None, moved)[0])) for s in self.sessions) / len(self.sessions)
-            out = out + np.roll(p, (-dy // P.STRIDE, -dx // P.STRIDE), (2, 3))
+        for k, i in reads:
+            dy, dx = SHIFTS[i]
+            z = self.sessions[k].run(None, {"strips": np.roll(x, (dy, dx), (2, 3)).astype(np.float32) / 255})[0]
+            out = out + np.roll(1 / (1 + np.exp(-z)), (-dy // P.STRIDE, -dx // P.STRIDE), (2, 3))
         return out
+
+
+def _clear(d, enough):
+    """더 읽어도 답과 확인 표시가 바뀌지 않을 만큼 뚜렷한지"""
+    return not d["unsure"] and d["margin"] > enough and all(abs(o[1] - .5) > .25 for o in d["found"])
 
 
 class ChangeModel:
@@ -249,7 +266,7 @@ def read_pitches(grid, results=None, model=None, cols=None):
     if not keys:
         return {}
     x = np.stack([inputs[k] for k in keys])
-    maps = model.maps(x)
+    maps = model.maps(x, [(results or {}).get(k) for k in keys])
     top, mid = ChangeModel().probs(x) if CHANGE_MODEL.exists() else (np.zeros(len(x)), [(0.0, 0.0)] * len(x))
     grey = is_grey(inputs.values())
     low = DOUBT[0] if grey else COLOR_DOUBT

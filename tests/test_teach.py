@@ -23,6 +23,19 @@ class PairTest(unittest.TestCase):
         one = R.PitchModel(R.BASE_MODEL)
         np.testing.assert_allclose(R.PitchModel(f"{R.BASE_MODEL},{R.BASE_MODEL}").maps(x), one.maps(x), atol=1e-5)
 
+    def test_clear_cells_stop_early_with_the_same_answer(self):
+        import cv2
+        x = np.zeros((2, 3, P.HEIGHT, P.WIDTH), np.uint8)
+        x[:, 2, :, 60:100] = 255
+        for y in (30, 60, 90):  # 볼 셋
+            cv2.line(x[0, 0], (66, y - 6), (94, y + 6), 220, 5)
+        net, reads = R.PitchModel(), []
+        run = net._sum
+        net._sum = lambda a, b: reads.append((len(a), len(b))) or run(a, b)
+        full = R.text(R.decode(R.peaks(net.maps(x)[0]), "hit_by_pitch"))
+        self.assertEqual(sum(b for _, b in reads), 10)  # 결과를 모르면 끝까지 읽는다
+        self.assertEqual(R.text(R.decode(R.peaks(net.maps(x, ["hit_by_pitch", None])[0]), "hit_by_pitch")), full)
+
     def test_second_model_is_found_beside_the_first(self):
         before = R.BASE_MODEL
         try:
